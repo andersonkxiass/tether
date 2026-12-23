@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildAgentIndex } from "./agent-index.ts";
 import { check, type CheckItem } from "./check.ts";
@@ -36,12 +36,15 @@ Commands:
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
   index       Print the compact rules index for agents, within a token budget
+  rules       List the rules with their verifiers, and where each repo is (for tools: --json)
 
 Options:
   --config <file>         tether.config.yaml (default: search from the current dir upwards)
   --repo <name>           Only this repo (repeatable). check and index
   --repo-path <name=dir>  Where a repo is checked out, overriding the config (repeatable)
-  --rule <id>             Only this rule (repeatable). check, gaps, ratchet
+  --rule <id>             Only this rule (repeatable). check, gaps, ratchet, rules
+  --mutant <patch>        gaps: judge this patch instead of the rule's fixtures and mutants
+                          (needs exactly one --rule; the rule files are not changed)
   --write                 ratchet: write the lowered baselines
   --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
   --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
@@ -64,6 +67,7 @@ async function main(argv: string[]): Promise<number> {
         changed: { type: "boolean", default: false },
         rule: { type: "string", multiple: true },
         write: { type: "boolean", default: false },
+        mutant: { type: "string" },
         base: { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -155,7 +159,20 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.ok;
     }
     case "gaps": {
-      const items = await gaps(config, selected);
+      let toJudge = selected;
+      if (values.mutant) {
+        if (ruleIds.length !== 1) {
+          console.error("tether: --mutant needs exactly one --rule");
+          return EXIT.usage;
+        }
+        const patch = resolve(process.cwd(), values.mutant);
+        if (!existsSync(patch)) {
+          console.error(`tether: no such patch: ${patch}`);
+          return EXIT.usage;
+        }
+        toJudge = selected.map((r) => ({ ...r, fixtures: undefined, mutants: [patch] }));
+      }
+      const items = await gaps(config, toJudge);
       const repoNames = [...new Set(items.flatMap((i) => i.cases.map((c) => c.repo)).filter((r): r is string => Boolean(r)))];
       const prov = await provenance(config, repoNames);
       out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderGaps(items)}`);
@@ -168,6 +185,14 @@ async function main(argv: string[]): Promise<number> {
       out({ items }, () => renderRatchet(items, values.write));
       if (items.some((i) => i.status === "blocked" || i.status === "tightenable")) return EXIT.findings;
       if (items.some((i) => i.status === "error" || i.status === "unavailable" || i.status === "skipped")) return EXIT.verifier;
+      return EXIT.ok;
+    }
+    case "rules": {
+      const rules = selected.map(({ file, ...rest }) => ({ ...rest, file: relative(config.root, file) }));
+      out(
+        { root: config.root, repos: Object.fromEntries(config.repos), rules },
+        () => rules.map((r) => `${r.id.padEnd(10)} ${r.status.padEnd(10)} ${r.verifier.kind.padEnd(8)} ${r.title}`).join("\n"),
+      );
       return EXIT.ok;
     }
     case "index": {

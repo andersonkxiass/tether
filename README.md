@@ -27,13 +27,15 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
+| `tether rules` | Rules with their verifiers and resolved repo paths, for tools built on tether | never |
 
 Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier could not run
 (crashed, timed out, or its tool is not installed).
 
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
-for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet), `--changed` / `--base <ref>`
-(check), `--write` (ratchet), `--out <file>` (index), `--json`.
+for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
+`--base <ref>` (check), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
+candidate patch without adding it to the rule), `--out <file>` (index), `--json`.
 
 `--json` output always carries `schemaVersion` (currently `1`). It is bumped on any breaking
 change to the shape (a field removed, renamed or retyped); new fields do not bump it. Tools built

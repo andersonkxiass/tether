@@ -284,6 +284,17 @@ describe("mutants on scratch clones", () => {
     assert.equal(item!.cases.length, 3);
   });
 
+  test("gaps --mutant judges only the given patch, leaving the rule as it is", () => {
+    const { config } = setup(noBad, "[mutants/harmless.patch]");
+    const run = (patch: string) =>
+      spawnSync(process.execPath, [cli, "gaps", "--rule", "R-1", "--mutant", join(config.root, patch), "--json"], { cwd: config.root, encoding: "utf8" });
+    const caught = JSON.parse(run("mutants/bad.patch").stdout).items[0];
+    assert.equal(caught.verdict, "caught");
+    assert.deepEqual(caught.cases.map((c: { kind: string }) => c.kind), ["baseline", "mutant"]);
+    assert.equal(JSON.parse(run("mutants/harmless.patch").stdout).items[0].verdict, "gap");
+    assert.equal(spawnSync(process.execPath, [cli, "gaps", "--mutant", "x.patch"], { cwd: config.root }).status, 2, "needs one --rule");
+  });
+
   test("a clean clone that fails stops its mutants from being judged", async () => {
     const { config } = setup("{ kind: command, cwd: target, run: 'exit 1' }", "[mutants/bad.patch]");
     const [item] = await gaps(config, (await loadRegistry(config)).rules);
@@ -438,12 +449,20 @@ describe("--rule and schemaVersion", () => {
     );
   });
 
+  test("rules --json lists rules, with repo paths resolved", () => {
+    const report = JSON.parse(run("rules", "--rule", "PAY-001", "--json").stdout);
+    assert.equal(report.rules.length, 1);
+    assert.equal(report.rules[0].id, "PAY-001");
+    assert.match(report.rules[0].file, /^rules\//);
+    assert.ok(Object.values(report.repos).every((p) => typeof p === "string" && p.startsWith("/")));
+  });
+
   test("an unknown --rule is a usage error", () => {
     assert.equal(run("gaps", "--rule", "NOPE-1").status, 2);
   });
 
   test("every --json output carries schemaVersion 1", () => {
-    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "index"]) {
+    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "index", "rules"]) {
       assert.equal(JSON.parse(run(command, "--json").stdout).schemaVersion, 1, command);
     }
   });
