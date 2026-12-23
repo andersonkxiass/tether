@@ -1,0 +1,145 @@
+import { z } from "zod";
+
+/** A single path or a list of paths; always normalized to a list. */
+const pathList = z
+  .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+  .transform((value) => (Array.isArray(value) ? value : [value]));
+
+/** Preconditions shared by verifiers that run something. A failed precondition means "unavailable", never "violation". */
+const preconditions = {
+  /** Executables that must be on PATH. */
+  requires: z.array(z.string().regex(/^[\w.+-]+$/, "must be an executable name")).optional(),
+  /** Shell command that must exit 0 before the verifier runs (e.g. a database probe). Runs in the verifier's cwd. */
+  available_if: z.string().min(1).optional(),
+};
+
+const commandVerifier = z
+  .object({
+    kind: z.literal("command"),
+    /**
+     * Shell command. Placeholders: `{target}` the quoted target paths, `{root}` the context root,
+     * `{repo:<name>}` a configured repo's path.
+     */
+    run: z.string().min(1),
+    /** Paths inside the target repo (or fixture) handed to the command. Default: the repo root. */
+    paths: pathList.optional(),
+    /** Where the command runs: the context root (default) or the root being checked (repo checkout or fixture). */
+    cwd: z.enum(["context", "target"]).default("context"),
+    /** Extra environment variables; values take the same placeholders as `run`. */
+    env: z.record(z.string(), z.string()).optional(),
+    /** Regex on the output of a passing run that means "nothing was checked" (outcome: vacuous). */
+    vacuous_if: z
+      .string()
+      .min(1)
+      .refine((value) => isRegex(value), "must be a valid regular expression")
+      .optional(),
+    ...preconditions,
+  })
+  .strict();
+
+const semgrepVerifier = z
+  .object({
+    kind: z.literal("semgrep"),
+    /** Semgrep rule file, relative to the context root. */
+    config: z.string().min(1),
+    paths: pathList.optional(),
+    ...preconditions,
+  })
+  .strict();
+
+const manualVerifier = z
+  .object({
+    kind: z.literal("manual"),
+    /** How a human checks this rule, for the record. */
+    how: z.string().optional(),
+  })
+  .strict();
+
+export const verifierSchema = z.discriminatedUnion("kind", [commandVerifier, semgrepVerifier, manualVerifier]);
+
+export const ruleSchema = z
+  .object({
+    id: z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "must look like ABC-123"),
+    title: z.string().min(1),
+    owner: z.string().min(1),
+    status: z.enum(["draft", "active", "deprecated"]),
+    review_by: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD")
+      .optional(),
+    scope: z.array(z.string().min(1)).min(1),
+    verifier: verifierSchema,
+    fixtures: z
+      .object({
+        /** Directories that break the rule: the verifier must report a violation on each. */
+        violating: pathList.optional(),
+        /** Directories that follow the rule: the verifier must pass on each. */
+        conforming: pathList.optional(),
+      })
+      .strict()
+      .optional(),
+    /**
+     * Patch files (relative to the context root) that break the rule in a scratch clone of each
+     * repo in scope. For verifiers that look at the whole repo and cannot run on a fixture folder.
+     */
+    mutants: pathList.optional(),
+    /**
+     * Globs (relative to each repo root) whose change makes this rule worth running, for
+     * `check --changed`. Default: the verifier's `paths`; with neither, any change runs it.
+     */
+    watch: pathList.optional(),
+  })
+  .strict();
+
+const repoEntry = z.union([
+  z.string().min(1),
+  z
+    .object({
+      path: z.string().min(1),
+      /**
+       * Shell command run inside a fresh scratch clone before mutants are applied, e.g. to link
+       * installed dependencies. `{source}` is the original repo's path, `{root}` the context root.
+       */
+      clone_setup: z.string().min(1).optional(),
+    })
+    .strict(),
+]);
+
+export const configSchema = z
+  .object({
+    /** Glob(s), relative to the config file, that select rule documents. */
+    rules: pathList.default(["rules/**/*.md"]),
+    /** Code repos by name, paths relative to the config file. */
+    repos: z.record(z.string(), repoEntry).default({}),
+    index: z
+      .object({ budgetTokens: z.number().int().positive().default(2000) })
+      .strict()
+      .default({ budgetTokens: 2000 }),
+    review: z
+      .object({ warnDays: z.number().int().nonnegative().default(14) })
+      .strict()
+      .default({ warnDays: 14 }),
+    /** Per-verifier-run timeout. */
+    timeoutSeconds: z.number().int().positive().default(300),
+  })
+  .strict();
+
+export type RuleData = z.output<typeof ruleSchema>;
+export type Verifier = z.output<typeof verifierSchema>;
+export type ConfigData = z.output<typeof configSchema>;
+
+function isRegex(value: string): boolean {
+  try {
+    new RegExp(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function formatZodIssues(error: z.ZodError): string[] {
+  return error.issues.map((issue) => {
+    const where = issue.path.length > 0 ? issue.path.join(".") : "(root)";
+    return `${where}: ${issue.message}`;
+  });
+}

@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Node that runs TypeScript sources directly, and the current LTS.
+        node: ["22.18", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Smoke test the built CLI
+        run: |
+          node dist/cli.js --version
+          dir="$(mktemp -d)"
+          node dist/cli.js init "$dir"
+          cd "$dir"
+          node "$GITHUB_WORKSPACE/dist/cli.js" lint
+          node "$GITHUB_WORKSPACE/dist/cli.js" gaps
+
+  semgrep:
+    # Runs the semgrep verifier kind for real: without semgrep, those tests only cover "unavailable".
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install semgrep
+      - run: semgrep --version
+      - run: npm ci
+      - run: npm test
+        env:
+          SEMGREP_SEND_METRICS: "off"
+      - name: Example gaps, semgrep rule included
+        working-directory: examples/context-payments
+        run: node ../../src/cli.ts gaps
+        env:
+          SEMGREP_SEND_METRICS: "off"

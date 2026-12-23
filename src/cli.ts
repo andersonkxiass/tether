@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { buildAgentIndex } from "./agent-index.ts";
+import { check, type CheckItem } from "./check.ts";
+import { ConfigError, loadConfig, type Config } from "./config.ts";
+import { coverage, percent } from "./coverage.ts";
+import { gaps, type GapItem } from "./gaps.ts";
+import { init, InitError } from "./init.ts";
+import { lint } from "./lint.ts";
+import { contextTrailer, describe, provenance, type Provenance } from "./provenance.ts";
+import { loadRegistry, type Issue } from "./registry.ts";
+
+const VERSION = "0.1.0";
+
+/** Exit codes: 0 clean, 1 findings, 2 usage or config error, 3 a verifier could not run. */
+const EXIT = { ok: 0, findings: 1, usage: 2, verifier: 3 } as const;
+
+const HELP = `tether ${VERSION}: tie context-repo rules to deterministic verifiers
+
+Usage: tether <command> [options]
+
+Commands:
+  init [dir]  Start a context repo: config, one example rule, its verifier and fixtures
+  lint        Validate the rule registry (schema, ids, scopes, refs, review dates)
+  coverage    Share of active rules enforced by a verifier, and proven by fixtures
+  check       Run each active rule's verifier against the repos in its scope
+  gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
+  index       Print the compact rules index for agents, within a token budget
+
+Options:
+  --config <file>         tether.config.yaml (default: search from the current dir upwards)
+  --repo <name>           Only this repo (repeatable). check and index
+  --repo-path <name=dir>  Where a repo is checked out, overriding the config (repeatable)
+  --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
+  --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
+  --out <file>            index: write to a file instead of stdout
+  --json                  Machine-readable output
+  -h, --help              Show this help
+  -v, --version           Show the version`;
+
+async function main(argv: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        config: { type: "string" },
+        repo: { type: "string", multiple: true },
+        "repo-path": { type: "string", multiple: true },
+        out: { type: "string" },
+        changed: { type: "boolean", default: false },
+        base: { type: "string" },
+        json: { type: "boolean", default: false },
+        help: { type: "boolean", short: "h", default: false },
+        version: { type: "boolean", short: "v", default: false },
+      },
+    });
+  } catch (error) {
+    console.error(`${(error as Error).message}\n\n${HELP}`);
+    return EXIT.usage;
+  }
+  const { values, positionals } = parsed;
+  if (values.version) {
+    console.log(VERSION);
+    return EXIT.ok;
+  }
+  const command = positionals[0];
+  if (values.help || !command || command === "help") {
+    console.log(HELP);
+    return command || values.help ? EXIT.ok : EXIT.usage;
+  }
+
+  if (command === "init") {
+    const dir = resolve(process.cwd(), positionals[1] ?? ".");
+    try {
+      const files = init(dir);
+      console.log(`created in ${dir}:\n${files.map((f) => `  ${f}`).join("\n")}\n\nnext: edit repos in tether.config.yaml, then run tether lint and tether gaps`);
+      return EXIT.ok;
+    } catch (error) {
+      if (error instanceof InitError) {
+        console.error(`tether: ${error.message}`);
+        return EXIT.usage;
+      }
+      throw error;
+    }
+  }
+
+  let config: Config;
+  try {
+    config = loadConfig({ cwd: process.cwd(), configPath: values.config, repoPaths: values["repo-path"] });
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      console.error(`tether: ${error.message}`);
+      return EXIT.usage;
+    }
+    throw error;
+  }
+  const registry = await loadRegistry(config);
+  const repos = values.repo ?? [];
+  for (const repo of repos) {
+    if (!config.repos.has(repo)) {
+      console.error(`tether: unknown repo "${repo}"; known: ${[...config.repos.keys()].join(", ") || "(none)"}`);
+      return EXIT.usage;
+    }
+  }
+  const out = (data: unknown, text: () => string) => console.log(values.json ? JSON.stringify(data, null, 2) : text());
+
+  switch (command) {
+    case "lint": {
+      const issues = lint(config, registry);
+      out({ rules: registry.rules.length, issues }, () => renderIssues(registry.rules.length, issues));
+      return issues.some((i) => i.severity === "error") ? EXIT.findings : EXIT.ok;
+    }
+    case "coverage": {
+      const result = coverage(registry.rules);
+      out(result, () => {
+        const rows = [result.total, ...result.byScope].map(
+          (r) =>
+            `${r.scope.padEnd(24)} ${String(r.active).padStart(6)} ${percent(r.executable, r.active).padStart(10)} ${percent(r.proven, r.active).padStart(7)} ${String(r.manual).padStart(6)}`,
+        );
+        return [`${"scope".padEnd(24)} ${"active".padStart(6)} ${"executable".padStart(10)} ${"proven".padStart(7)} ${"manual".padStart(6)}`, ...rows].join("\n");
+      });
+      return registry.issues.length > 0 ? EXIT.findings : EXIT.ok;
+    }
+    case "check": {
+      const changedSince = values.changed || values.base ? (values.base ?? "HEAD") : undefined;
+      const items = await check(config, registry.rules, { repos, changedSince });
+      const prov = await provenance(config, [...new Set(items.map((i) => i.repo))]);
+      out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderCheck(items)}${trailerLine(config, prov)}`);
+      if (items.some((i) => i.outcome === "violation")) return EXIT.findings;
+      if (items.some((i) => i.outcome === "error" || i.outcome === "unavailable")) return EXIT.verifier;
+      return EXIT.ok;
+    }
+    case "gaps": {
+      const items = await gaps(config, registry.rules);
+      const repoNames = [...new Set(items.flatMap((i) => i.cases.map((c) => c.repo)).filter((r): r is string => Boolean(r)))];
+      const prov = await provenance(config, repoNames);
+      out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderGaps(items)}`);
+      if (items.some((i) => i.verdict === "gap" || i.verdict === "false-positive")) return EXIT.findings;
+      if (items.some((i) => i.verdict === "error" || i.verdict === "unavailable")) return EXIT.verifier;
+      return EXIT.ok;
+    }
+    case "index": {
+      const index = buildAgentIndex(config, registry.rules, repos);
+      const over = index.estimatedTokens > index.budgetTokens;
+      if (values.out) writeFileSync(resolve(process.cwd(), values.out), index.text);
+      if (values.json) console.log(JSON.stringify(index, null, 2));
+      else if (!values.out) process.stdout.write(index.text);
+      console.error(`tether: index ~${index.estimatedTokens} tokens (budget ${index.budgetTokens})${over ? " OVER BUDGET" : ""}`);
+      return over ? EXIT.findings : EXIT.ok;
+    }
+    default:
+      console.error(`tether: unknown command "${command}"\n\n${HELP}`);
+      return EXIT.usage;
+  }
+}
+
+const MARK: Record<string, string> = {
+  pass: "ok  ",
+  caught: "ok  ",
+  violation: "FAIL",
+  gap: "GAP ",
+  "false-positive": "FP  ",
+  error: "ERR ",
+  unavailable: "n/a ",
+  untested: "????",
+  vacuous: "void",
+  manual: "hand",
+  skipped: "skip",
+};
+
+function renderProvenance(prov: Provenance): string {
+  const lines = [`context ${describe(prov.context)}`];
+  for (const [repo, revision] of Object.entries(prov.repos)) lines.push(`repo    ${repo} ${describe(revision)}`);
+  return lines.join("\n");
+}
+
+function trailerLine(config: Config, prov: Provenance): string {
+  const trailer = contextTrailer(config, prov.context);
+  return trailer ? `\n${trailer}` : prov.context.commit ? "\n(no Context-Ref: the context has uncommitted changes)" : "";
+}
+
+function renderIssues(ruleCount: number, issues: Issue[]): string {
+  const errors = issues.filter((i) => i.severity === "error").length;
+  const lines = issues.map((i) => `${i.severity === "error" ? "error  " : "warning"} ${i.file}: ${i.message}`);
+  lines.push(`${ruleCount} rule(s), ${errors} error(s), ${issues.length - errors} warning(s)`);
+  return lines.join("\n");
+}
+
+function renderCheck(items: CheckItem[]): string {
+  const lines = items.map((i) => {
+    const head = `${MARK[i.outcome]} ${i.rule} [${i.repo}] ${i.title}`;
+    return i.outcome === "pass" || !i.detail ? head : `${head}\n${indent(i.detail)}`;
+  });
+  lines.push(summary(items.map((i) => i.outcome)));
+  return lines.join("\n");
+}
+
+function renderGaps(items: GapItem[]): string {
+  const lines: string[] = [];
+  for (const item of items) {
+    lines.push(`${MARK[item.verdict]} ${item.rule} ${item.title}`);
+    for (const c of item.cases) {
+      const note = c.ok ? "" : `  <- expected ${c.expect}`;
+      const label = c.kind === "baseline" ? `clean clone of ${c.repo}` : c.kind === "mutant" ? `mutant ${c.source} [${c.repo}]` : c.source;
+      lines.push(`       ${c.ok ? "✓" : "✗"} ${label}: ${c.outcome}${note}`);
+      if (!c.ok && c.detail) lines.push(indent(c.detail, 9));
+    }
+  }
+  lines.push(summary(items.map((i) => i.verdict)));
+  return lines.join("\n");
+}
+
+function summary(keys: string[]): string {
+  const counts = new Map<string, number>();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return `\n${[...counts].map(([k, n]) => `${n} ${k}`).join(", ") || "nothing to run"}`;
+}
+
+function indent(text: string, by = 7): string {
+  const pad = " ".repeat(by);
+  return text
+    .split("\n")
+    .map((line) => pad + line)
+    .join("\n");
+}
+
+main(process.argv.slice(2)).then(
+  // exitCode, not exit(): exit() can cut off output still buffered for a pipe.
+  (code) => {
+    process.exitCode = code;
+  },
+  (error) => {
+    console.error(error);
+    process.exitCode = EXIT.usage;
+  },
+);

@@ -1,0 +1,74 @@
+import { existsSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import type { Config } from "./config.ts";
+import type { Issue, Registry, Rule } from "./registry.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Static checks on the rule registry. Runs no verifier. */
+export function lint(config: Config, registry: Registry, today: Date = new Date()): Issue[] {
+  const issues: Issue[] = [...registry.issues];
+  const firstFileById = new Map<string, string>();
+
+  for (const rule of registry.rules) {
+    const file = relative(config.root, rule.file);
+    const report = (severity: Issue["severity"], message: string) =>
+      issues.push({ severity, file, message: `${rule.id}: ${message}` });
+
+    const seen = firstFileById.get(rule.id);
+    if (seen) report("error", `duplicate id, also defined in ${seen}`);
+    else firstFileById.set(rule.id, file);
+
+    for (const repo of rule.scope) {
+      if (!config.repos.has(repo)) report("error", `scope names repo "${repo}", which is not in ${relative(config.root, config.file)}`);
+    }
+
+    const verifier = rule.verifier;
+    if (verifier.kind === "semgrep" && !existsSync(resolve(config.root, verifier.config))) {
+      report("error", `semgrep config not found: ${verifier.config}`);
+    }
+    if (verifier.kind === "command" && verifier.cwd === "context" && !verifier.run.includes("{target}")) {
+      report("error", "command verifier must use {target}, or run with cwd: target, so it can run against repos and fixtures");
+    }
+    if (verifier.kind === "command") {
+      const texts = [verifier.run, verifier.available_if ?? "", ...Object.values(verifier.env ?? {})];
+      for (const [, name] of texts.join("\n").matchAll(/\{repo:([^}]+)\}/g)) {
+        if (!config.repos.has(name!)) report("error", `{repo:${name}} names a repo that is not in ${relative(config.root, config.file)}`);
+      }
+    }
+
+    for (const dir of fixtureDirs(rule)) {
+      if (!existsSync(resolve(config.root, dir))) report("error", `fixture not found: ${dir}`);
+    }
+    for (const patch of rule.mutants ?? []) {
+      if (!existsSync(resolve(config.root, patch))) report("error", `mutant not found: ${patch}`);
+    }
+
+    if (rule.status !== "active") continue;
+
+    if (verifier.kind !== "manual" && !isProvable(rule)) {
+      report("warning", "no violating fixture or mutant: nothing shows this verifier can catch a violation");
+    }
+
+    if (rule.review_by) {
+      const due = Date.parse(`${rule.review_by}T00:00:00Z`);
+      const days = Math.floor((due - startOfDayUtc(today)) / DAY_MS);
+      if (days < 0) report("error", `review overdue since ${rule.review_by}`);
+      else if (days <= config.warnDays) report("warning", `review due in ${days} day(s) (${rule.review_by})`);
+    }
+  }
+  return issues;
+}
+
+/** Has at least one case that should make the verifier report a violation. */
+export function isProvable(rule: Rule): boolean {
+  return (rule.fixtures?.violating?.length ?? 0) > 0 || (rule.mutants?.length ?? 0) > 0;
+}
+
+export function fixtureDirs(rule: Rule): string[] {
+  return [...(rule.fixtures?.violating ?? []), ...(rule.fixtures?.conforming ?? [])];
+}
+
+function startOfDayUtc(date: Date): number {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}

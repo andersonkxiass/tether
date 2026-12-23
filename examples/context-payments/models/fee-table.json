@@ -1,0 +1,10 @@
+{
+  "description": "PAY-003 model: fee by method and amount bracket. Amounts in cents; max null = no upper bound.",
+  "seed": 20261222,
+  "rows": [
+    { "method": "pix", "min": 0, "max": null, "bps": 0 },
+    { "method": "card", "min": 0, "max": 9999, "bps": 399 },
+    { "method": "card", "min": 10000, "max": null, "bps": 299 },
+    { "method": "boleto", "min": 0, "max": null, "flat": 349 }
+  ]
+}

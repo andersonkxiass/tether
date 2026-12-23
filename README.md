@@ -1,0 +1,214 @@
+# tether
+
+Ties the rules written in a context repo to deterministic verifiers, and measures what those
+verifiers actually catch.
+
+A rule written only in prose is a suggestion: agents follow it most of the time, and nobody knows
+when the code stopped matching it. tether makes each rule name the check that enforces it, runs
+those checks against the code repos, and proves each check against known-bad and known-good
+examples.
+
+The approach follows the idea behind [TanStack Oracles](https://tanstack.com/oracles): keep a
+simple, independent model of the intended behavior, check real code against it, and test the
+checks themselves by feeding them deliberate faults. tether applies that to a whole context repo
+and lets each rule use the right tool: Semgrep, a test, a model-based oracle, or a script.
+
+**Principle: agents propose, deterministic tools judge.** An agent may write a rule, a verifier,
+a fixture or a spec update. Only a verifier that runs decides whether the code complies.
+
+## Commands
+
+| Command | What it answers | Exit 1 when |
+|---|---|---|
+| `tether init [dir]` | Starts a context repo: config, one rule, its verifier and fixtures | — |
+| `tether lint` | Is the registry well formed? (schema, ids, scopes, refs, review dates) | any error |
+| `tether coverage` | How much of the active policy is enforced, and how much is proven? | registry errors |
+| `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
+| `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
+| `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
+
+Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier could not run
+(crashed, timed out, or its tool is not installed).
+
+Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
+for CI checkouts), `--changed` / `--base <ref>` (check), `--out <file>` (index), `--json`.
+
+## Running only what a change touches
+
+`tether check --changed` runs only the rules whose files changed in each repo since `HEAD`
+(working tree and untracked files included); `--base <ref>` compares with another ref, such as
+`origin/main` in CI. A rule says what it cares about with `watch` globs (`**` crosses folders,
+`*` stays in one); without `watch`, its verifier's `paths` are used as prefixes, and a rule with
+neither runs on any change.
+
+```yaml
+watch:
+  - "packages/db/src/migrations/**"
+  - ".squawk.toml"
+```
+
+This makes tether cheap enough for a pre-commit hook or an agent hook. As an agent `Stop` hook,
+map only exit 1 (a violation) to the hook's blocking code, so an unavailable verifier does not
+stop the agent on every turn:
+
+```sh
+tether check --changed >&2; [ $? -ne 1 ] || exit 2
+```
+
+## Getting started
+
+```sh
+tether init my-context     # config, an example rule, its verifier, two fixtures
+cd my-context
+tether lint                # the rule is well formed
+tether gaps                # its verifier catches the violating fixture, passes the other
+```
+
+Then point `repos` in `tether.config.yaml` at your code, run `tether check`, and replace the
+example with rules of your own.
+
+## Which context a check used
+
+`check` and `gaps` report the commit of the context repo and of each code repo they looked at,
+marking uncommitted changes (`provenance` in `--json`). When the context is clean, `check` ends
+with a trailer for the code repo's PR or commit message, so a change records the rules it was
+checked against:
+
+```
+Context-Ref: payments-context@9bd9d24138f8
+```
+
+## A rule
+
+A rule is a Markdown file with frontmatter. Files without frontmatter are prose and are not
+enforced.
+
+```markdown
+---
+id: PAY-003
+title: Fees follow the fee table in models/fee-table.json
+owner: team-payments
+status: active            # draft | active | deprecated (only active rules run)
+review_by: 2027-03-31     # overdue = lint error
+scope: [backend-payments] # repo names from tether.config.yaml
+verifier:
+  kind: command           # command | semgrep | manual
+  run: node verifiers/fee-table-oracle.mjs {target}
+  paths: src/payments/fees.ts
+fixtures:
+  violating:              # each must make the verifier report a violation
+    - fixtures/pay-003/violating-card-boundary
+    - fixtures/pay-003/violating-boleto-rate
+  conforming: fixtures/pay-003/conforming   # must pass
+---
+Why the rule exists, for people. Keep it short: the verifier carries the detail.
+```
+
+Verifier kinds:
+
+- `command`: a shell command. Placeholders: `{target}` the quoted target paths, `{root}` the
+  context root, `{repo:<name>}` a configured repo's path. Contract: exit `0` pass, `1` violation,
+  anything else error. Options:
+  - `cwd: target` runs it in the root being checked (repo checkout or fixture) instead of the
+    context root; use it to wrap a repo's own scripts. `{target}` is then optional.
+  - `env`: extra environment variables, with the same placeholders.
+  - `vacuous_if`: a regex on the output of a passing run that means "nothing was checked" (for
+    example a migration lint with no new migrations). The outcome is **vacuous**: not a failure,
+    but not shown as enforcement either, and a mutant that only gets a vacuous run is a gap.
+- `semgrep`: `semgrep scan --config <config> --error` on the targets. Reported as unavailable if
+  Semgrep is not installed.
+- Preconditions (`command` and `semgrep`): `requires` lists executables that must be on PATH;
+  `available_if` is a shell command that must exit 0 first (a database probe, a tool installed
+  in the repo). A failed precondition reports **unavailable**, never a violation.
+- `manual`: checked by people; `how` records how. Counted in coverage so the share of unenforced
+  policy stays visible.
+
+`paths` are applied to the repo checkout in `check` and to each fixture in `gaps`, so fixtures
+mirror the repo layout.
+
+## Fixtures and mutants
+
+`gaps` proves a verifier two ways:
+
+- **Fixtures**: small folders that mirror the repo layout. Fast; right for verifiers that read
+  files (a script, Semgrep).
+- **Mutants**: patch files (`mutants: [mutants/x.patch]`) applied to a scratch clone of each repo
+  in scope. Right for guards that look at the whole repo, use git, or load the repo's own code
+  (a contract check, a ratchet, a type check). For each repo, tether clones it (`git clone
+  --local`, from HEAD: uncommitted changes are not included), runs `clone_setup`, checks that the
+  **clean clone passes** (otherwise its mutants are not judged: the setup or HEAD is broken), then
+  applies each patch to a reset clone and expects a violation. Clones are deleted at the end;
+  the original repo is only read.
+
+`clone_setup` is set per repo in the config, typically to link installed dependencies:
+
+```yaml
+repos:
+  api:
+    path: ../api
+    clone_setup: "{root}/scripts/clone-setup.sh {source}"   # {source}: the original repo
+```
+
+In a JS monorepo, link `node_modules` but keep workspace packages pointing inside the clone, or
+the verifier loads the original code and every mutant passes unseen.
+
+## Config
+
+`tether.config.yaml` at the context repo root:
+
+```yaml
+rules: rules/**/*.md          # glob or list of globs
+repos:
+  backend-payments: ../backend-payments
+index:
+  budgetTokens: 1500
+review:
+  warnDays: 30                # warn this many days before review_by
+timeoutSeconds: 300           # per verifier run
+```
+
+## Example
+
+`examples/context-payments` is a context repo for a payments workstream, and
+`examples/backend-payments` a code repo with one deliberate violation (a refund handler that
+skips `audit()`).
+
+```sh
+cd examples/context-payments
+node ../../src/cli.ts check
+node ../../src/cli.ts gaps
+```
+
+PAY-003 shows the oracle pattern: the business decision lives in `models/fee-table.json`, and
+the verifier compares `computeFee` with that table on every bracket boundary plus 1000 seeded
+random amounts. Its fixture `violating-card-boundary` (`<` instead of `<=`) is caught only by a
+boundary input; the random inputs alone miss it.
+
+## Development
+
+Node 22.18 or later runs the TypeScript sources directly.
+
+```sh
+npm install
+npm test            # node:test (semgrep tests run only when semgrep is on PATH; CI installs it)
+npm run typecheck
+npm run build       # dist/, for the tether bin
+```
+
+## Limitations
+
+- Verifiers run through a POSIX shell (`sh`): Linux and macOS. Windows is not supported yet.
+- Version 0.x: the rule and config schema may still change between minor versions.
+- Token counts are estimates (characters / 4), good for budgets, not for billing.
+
+## Security
+
+Command verifiers run shell commands from rule files. Treat the rule, verifier and fixture
+folders like CI configuration: protect them with CODEOWNERS and review changes to them.
+
+## Not yet
+
+- Generated mutants (Stryker, PIT, mutmut) next to hand-written fixtures.
+- More verifier kinds: ast-grep, Conftest, ArchUnit, test runners with a rule filter.
+- Drift proposals (outside the core, which stays deterministic): when a verifier fails, an agent
+  drafts the matching rule or code change for a person to review.

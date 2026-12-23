@@ -1,0 +1,8 @@
+rules:
+  - id: pay-002-no-float-money
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: "PAY-002: money is integer cents; do not parse or format amounts as floats"
+    pattern-either:
+      - pattern: parseFloat(...)
+      - pattern: $X.toFixed(...)

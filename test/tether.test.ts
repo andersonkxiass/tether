@@ -1,0 +1,363 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { after, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { buildAgentIndex } from "../src/agent-index.ts";
+import { check } from "../src/check.ts";
+import { loadConfig } from "../src/config.ts";
+import { coverage } from "../src/coverage.ts";
+import { gaps } from "../src/gaps.ts";
+import { lint } from "../src/lint.ts";
+import { loadRegistry, parseFrontmatter } from "../src/registry.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const example = resolve(here, "../examples/context-payments");
+const cli = resolve(here, "../src/cli.ts");
+const semgrepInstalled = spawnSync("semgrep", ["--version"]).status === 0;
+
+const temps: string[] = [];
+after(() => temps.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+/** Writes a throwaway context repo: files maps relative paths to contents. */
+function contextRepo(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "tether-"));
+  temps.push(root);
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  return root;
+}
+
+function rule(fields: string): string {
+  return `---\n${fields.trim()}\n---\nWhy this rule exists.\n`;
+}
+
+describe("frontmatter", () => {
+  test("splits YAML from the body", () => {
+    const parsed = parseFrontmatter("---\nid: A-1\n---\nbody\n");
+    assert.deepEqual(parsed, { data: { id: "A-1" }, body: "body\n" });
+  });
+  test("returns undefined for prose without frontmatter", () => {
+    assert.equal(parseFrontmatter("# Just a doc\n"), undefined);
+  });
+});
+
+describe("lint", () => {
+  test("reports schema errors, duplicates, unknown scopes, missing refs and overdue reviews", async () => {
+    const base = "owner: t\nstatus: active\nscope: [api]";
+    const root = contextRepo({
+      "tether.config.yaml": "repos:\n  api: ./api\n",
+      "rules/a.md": rule(`id: A-1\ntitle: a\n${base}\nreview_by: 2026-01-01\nverifier: { kind: manual }`),
+      "rules/b.md": rule(`id: A-1\ntitle: dup\n${base}\nverifier: { kind: manual }`),
+      "rules/c.md": rule(`id: A-2\ntitle: c\nowner: t\nstatus: active\nscope: [nowhere]\nverifier: { kind: manual }`),
+      "rules/d.md": rule(`id: A-3\ntitle: d\n${base}\nverifier: { kind: command, run: "true" }\nfixtures: { violating: missing/dir }`),
+      "rules/e.md": rule(`id: bad\ntitle: e\n${base}\nverifier: { kind: manual }`),
+    });
+    const config = loadConfig({ cwd: root });
+    const issues = lint(config, await loadRegistry(config), new Date("2026-12-22T12:00:00Z"));
+    const errors = issues.filter((i) => i.severity === "error").map((i) => `${i.file} ${i.message}`);
+
+    const expectError = (pattern: RegExp) => assert.ok(errors.some((e) => pattern.test(e)), `no error matching ${pattern} in:\n${errors.join("\n")}`);
+    expectError(/a\.md A-1: review overdue since 2026-01-01/);
+    expectError(/b\.md A-1: duplicate id/);
+    expectError(/c\.md A-2: scope names repo "nowhere"/);
+    expectError(/d\.md A-3: command verifier must use \{target\}/);
+    expectError(/d\.md A-3: fixture not found: missing\/dir/);
+    expectError(/e\.md id: must look like ABC-123/);
+  });
+
+  test("the example registry has no errors", async () => {
+    const config = loadConfig({ cwd: example });
+    const issues = lint(config, await loadRegistry(config), new Date("2026-12-22T12:00:00Z"));
+    assert.deepEqual(issues.filter((i) => i.severity === "error"), []);
+  });
+});
+
+describe("example: context-payments", async () => {
+  const config = loadConfig({ cwd: example });
+  const { rules } = await loadRegistry(config);
+
+  test("ignores prose without frontmatter", () => {
+    assert.deepEqual(
+      rules.map((r) => r.id),
+      ["PAY-001", "PAY-002", "PAY-003", "PAY-004", "PAY-005"],
+    );
+  });
+
+  test("check finds the handler without audit and passes the fee oracle", async () => {
+    const outcomes = Object.fromEntries((await check(config, rules)).map((i) => [i.rule, i.outcome]));
+    assert.equal(outcomes["PAY-001"], "violation");
+    assert.equal(outcomes["PAY-002"], semgrepInstalled ? "pass" : "unavailable");
+    assert.equal(outcomes["PAY-003"], "pass");
+    assert.equal(outcomes["PAY-004"], "manual");
+    assert.equal(outcomes["PAY-005"], "pass");
+  });
+
+  test("gaps proves the verifiers against their fixtures", async () => {
+    const verdicts = Object.fromEntries((await gaps(config, rules)).map((i) => [i.rule, i.verdict]));
+    assert.deepEqual(verdicts, {
+      "PAY-001": "caught",
+      "PAY-002": semgrepInstalled ? "caught" : "unavailable",
+      "PAY-003": "caught",
+      "PAY-004": "manual",
+      "PAY-005": "untested",
+    });
+  });
+
+  test("coverage counts executable and proven rules", () => {
+    assert.deepEqual(coverage(rules).total, { scope: "all", active: 5, executable: 4, proven: 3, manual: 1 });
+  });
+
+  test("the agent index has one line per rule and stays within budget", () => {
+    const index = buildAgentIndex(config, rules);
+    assert.equal(index.text.split("\n").filter((l) => l.startsWith("- PAY-")).length, 5);
+    assert.ok(index.estimatedTokens <= index.budgetTokens);
+  });
+
+  test("--repo-path points a repo at another checkout", () => {
+    const other = loadConfig({ cwd: example, repoPaths: ["backend-payments=/tmp/elsewhere"] });
+    assert.equal(other.repos.get("backend-payments"), "/tmp/elsewhere");
+  });
+});
+
+describe("gap and false-positive detection", () => {
+  const files = (run: string) => ({
+    "tether.config.yaml": "repos:\n  api: ./api\n",
+    "api/.keep": "",
+    "fixtures/bad/.keep": "",
+    "fixtures/good/.keep": "",
+    "rules/r.md": rule(
+      `id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: '${run}' }\nfixtures: { violating: fixtures/bad, conforming: fixtures/good }`,
+    ),
+  });
+
+  test("a verifier that never fails leaves a gap", async () => {
+    const config = loadConfig({ cwd: contextRepo(files("node -e 0 {target}")) });
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "gap");
+  });
+
+  test("a verifier that always fails is a false positive", async () => {
+    const config = loadConfig({ cwd: contextRepo(files('node -e "process.exit(1)" {target}')) });
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "false-positive");
+  });
+
+  test("a crashing verifier is an error, not a violation", async () => {
+    const config = loadConfig({ cwd: contextRepo(files('node -e "process.exit(2)" {target}')) });
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "error");
+  });
+});
+
+describe("cli", () => {
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: example, encoding: "utf8" });
+
+  test("check exits 1 on a violation and prints JSON with --json", () => {
+    const result = run("check", "--json");
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.ok(report.items.some((i: { outcome: string }) => i.outcome === "violation"));
+    assert.match(report.provenance.context.commit, /^[0-9a-f]{40}$/);
+  });
+
+  test("unknown repo is a usage error", () => {
+    assert.equal(run("check", "--repo", "nope").status, 2);
+  });
+
+  test("coverage exits 0 on the example", () => {
+    // Not lint: lint depends on today's date versus review_by, and the example's dates will pass.
+    assert.equal(run("coverage").status, 0);
+  });
+});
+
+describe("preconditions, cwd and placeholders", () => {
+  const repoWith = (verifier: string) =>
+    contextRepo({
+      "tether.config.yaml": "repos:\n  api: ./api\n  other: ./other\n",
+      "api/marker.txt": "here\n",
+      "other/.keep": "",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: ${verifier}`),
+    });
+  const outcomeOf = async (verifier: string) => {
+    const config = loadConfig({ cwd: repoWith(verifier) });
+    const [item] = await check(config, (await loadRegistry(config)).rules);
+    return item!;
+  };
+
+  test("cwd: target runs the command in the repo root, without {target}", async () => {
+    const item = await outcomeOf("{ kind: command, cwd: target, run: 'test -f marker.txt' }");
+    assert.equal(item.outcome, "pass");
+  });
+
+  test("a missing required executable is unavailable, not a violation", async () => {
+    const item = await outcomeOf("{ kind: command, run: 'node -e 0 {target}', requires: [no-such-tool-xyz] }");
+    assert.equal(item.outcome, "unavailable");
+    assert.match(item.detail, /no-such-tool-xyz is not installed/);
+  });
+
+  test("a failed available_if is unavailable, and the command does not run", async () => {
+    const item = await outcomeOf("{ kind: command, run: 'exit 1 {target}', available_if: 'exit 3' }");
+    assert.equal(item.outcome, "unavailable");
+  });
+
+  test("env values expand {repo:<name>}", async () => {
+    const item = await outcomeOf(`{ kind: command, cwd: target, run: 'test -f "$OTHER/.keep"', env: { OTHER: '{repo:other}' } }`);
+    assert.equal(item.outcome, "pass");
+  });
+
+  test("lint flags an unknown {repo:<name>}", async () => {
+    const root = repoWith("{ kind: command, cwd: target, run: 'ls {repo:ghost}' }");
+    const config = loadConfig({ cwd: root });
+    const issues = lint(config, await loadRegistry(config));
+    assert.ok(issues.some((i) => i.severity === "error" && /\{repo:ghost\}/.test(i.message)));
+  });
+});
+
+describe("mutants on scratch clones", () => {
+  /** A git repo with one committed file, and a patch that writes BAD into it. */
+  function gitRepoWithPatch(): { repo: string; patch: string; harmless: string } {
+    const repo = mkdtempSync(join(tmpdir(), "tether-repo-"));
+    temps.push(repo);
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout;
+    };
+    writeFileSync(join(repo, "a.txt"), "ok\n");
+    git("init", "-q");
+    git("add", "a.txt");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+    writeFileSync(join(repo, "a.txt"), "BAD\n");
+    const patch = git("diff");
+    git("checkout", "-q", "--", "a.txt");
+    writeFileSync(join(repo, "b.txt"), "unrelated\n");
+    git("add", "-N", "b.txt");
+    const harmless = git("diff");
+    git("reset", "-q");
+    rmSync(join(repo, "b.txt"));
+    return { repo, patch, harmless };
+  }
+
+  const setup = (verifier: string, mutants: string, cloneSetup = "") => {
+    const { repo, patch, harmless } = gitRepoWithPatch();
+    const repoEntry = cloneSetup ? `{ path: '${repo}', clone_setup: '${cloneSetup}' }` : `'${repo}'`;
+    const root = contextRepo({
+      "tether.config.yaml": `repos:\n  app: ${repoEntry}\n`,
+      "mutants/bad.patch": patch,
+      "mutants/harmless.patch": harmless,
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: ${verifier}\nmutants: ${mutants}`),
+    });
+    return { config: loadConfig({ cwd: root }), repo };
+  };
+  const noBad = "{ kind: command, cwd: target, run: 'if grep -q BAD a.txt; then exit 1; fi' }";
+
+  test("a mutant the verifier flags is caught, after a passing clean clone", async () => {
+    const { config, repo } = setup(noBad, "[mutants/bad.patch]");
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "caught");
+    assert.deepEqual(
+      item!.cases.map((c) => [c.kind, c.outcome]),
+      [
+        ["baseline", "pass"],
+        ["mutant", "violation"],
+      ],
+    );
+    assert.equal(spawnSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }).stdout, "", "the original repo is untouched");
+  });
+
+  test("a mutant the verifier misses is a gap", async () => {
+    const { config } = setup(noBad, "[mutants/harmless.patch]");
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "gap");
+  });
+
+  test("clone_setup runs once in the clone and survives the reset between mutants", async () => {
+    const verifier = "{ kind: command, cwd: target, run: 'test -f node_modules/marker || exit 2; if grep -q BAD a.txt; then exit 1; fi' }";
+    const { config } = setup(verifier, "[mutants/bad.patch, mutants/bad.patch]", "mkdir node_modules && touch node_modules/marker");
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "caught", JSON.stringify(item!.cases, null, 2));
+    assert.equal(item!.cases.length, 3);
+  });
+
+  test("a clean clone that fails stops its mutants from being judged", async () => {
+    const { config } = setup("{ kind: command, cwd: target, run: 'exit 1' }", "[mutants/bad.patch]");
+    const [item] = await gaps(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.verdict, "error");
+    assert.deepEqual(item!.cases.map((c) => c.kind), ["baseline"]);
+  });
+});
+
+describe("vacuous passes", () => {
+  test("vacuous_if turns a pass that checked nothing into vacuous", async () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos:\n  api: ./api\n",
+      "api/.keep": "",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: 'echo nothing to check', vacuous_if: 'nothing to check' }`),
+    });
+    const config = loadConfig({ cwd: root });
+    const [item] = await check(config, (await loadRegistry(config)).rules);
+    assert.equal(item!.outcome, "vacuous");
+  });
+});
+
+describe("check --changed", () => {
+  test("globs: ** crosses folders, * does not", async () => {
+    const { globToRegExp } = await import("../src/changed.ts");
+    assert.ok(globToRegExp("docs/**").test("docs/plans/a.md"));
+    assert.ok(globToRegExp("**/package.json").test("package.json"));
+    assert.ok(globToRegExp("**/package.json").test("apps/web/package.json"));
+    assert.ok(globToRegExp("apps/*/src/**").test("apps/web/src/x/y.ts"));
+    assert.ok(!globToRegExp("apps/*/src/**").test("apps/web/lib/y.ts"));
+    assert.ok(!globToRegExp("docs/*.md").test("docs/plans/a.md"));
+  });
+
+  test("runs only the rules whose watched files changed, untracked files included", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "tether-changed-"));
+    temps.push(repo);
+    const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: repo }).status, 0);
+    mkdirSync(join(repo, "docs"));
+    mkdirSync(join(repo, "src"));
+    writeFileSync(join(repo, "docs/a.md"), "a\n");
+    writeFileSync(join(repo, "src/x.ts"), "x\n");
+    git("init", "-q");
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init");
+    writeFileSync(join(repo, "docs/new.md"), "untracked\n");
+
+    const verifier = "{ kind: command, cwd: target, run: 'true' }";
+    const root = contextRepo({
+      "tether.config.yaml": `repos:\n  app: '${repo}'\n`,
+      "rules/docs.md": rule(`id: R-1\ntitle: docs\nowner: t\nstatus: active\nscope: [app]\nverifier: ${verifier}\nwatch: docs/**`),
+      "rules/src.md": rule(`id: R-2\ntitle: src\nowner: t\nstatus: active\nscope: [app]\nverifier: ${verifier}\nwatch: src/**`),
+      "rules/paths.md": rule(`id: R-3\ntitle: paths\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'true {target}', paths: src }`),
+      "rules/all.md": rule(`id: R-4\ntitle: all\nowner: t\nstatus: active\nscope: [app]\nverifier: ${verifier}`),
+    });
+    const config = loadConfig({ cwd: root });
+    const outcomes = Object.fromEntries((await check(config, (await loadRegistry(config)).rules, { changedSince: "HEAD" })).map((i) => [i.rule, i.outcome]));
+    assert.deepEqual(outcomes, { "R-1": "pass", "R-2": "skipped", "R-3": "skipped", "R-4": "pass" });
+  });
+});
+
+describe("init", () => {
+  test("creates a context repo whose example rule lints clean and is caught by its fixtures", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tether-init-"));
+    temps.push(dir);
+    const result = spawnSync(process.execPath, [cli, "init", dir], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const config = loadConfig({ cwd: dir });
+    const registry = await loadRegistry(config);
+    assert.deepEqual(lint(config, registry).filter((i) => i.severity === "error"), []);
+    const [item] = await gaps(config, registry.rules);
+    assert.equal(item!.verdict, "caught");
+  });
+
+  test("refuses a folder that already has a config", () => {
+    const dir = contextRepo({ "tether.config.yaml": "repos: {}\n" });
+    assert.equal(spawnSync(process.execPath, [cli, "init", dir]).status, 2);
+  });
+});

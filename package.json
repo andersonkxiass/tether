@@ -1,0 +1,28 @@
+{
+  "name": "tether-cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ties context-repo rules to deterministic verifiers and measures what those verifiers actually catch.",
+  "type": "module",
+  "bin": {
+    "tether": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "tether": "node src/cli.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "yaml": "^2.8.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "license": "MIT"
+}

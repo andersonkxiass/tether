@@ -1,0 +1,8 @@
+# Context repo for the payments workstream.
+rules: rules/**/*.md
+repos:
+  backend-payments: ../backend-payments
+index:
+  budgetTokens: 1500
+review:
+  warnDays: 30
