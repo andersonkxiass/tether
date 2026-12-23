@@ -1,5 +1,8 @@
 # tether
 
+> **Preview.** Early and changing: the config, rule format and CLI may break between 0.x versions.
+> Not on npm yet; run it from a clone (Node 22.18+). Feedback and issues are welcome.
+
 Ties the rules written in a context repo to deterministic verifiers, and measures what those
 verifiers actually catch.
 
@@ -260,3 +263,9 @@ folders like CI configuration: protect them with CODEOWNERS and review changes t
 - More verifier kinds: ast-grep, Conftest, ArchUnit, test runners with a rule filter.
 - Drift proposals (outside the core, which stays deterministic): when a verifier fails, an agent
   drafts the matching rule or code change for a person to review.
+
+## Related
+
+- tether (this repo): rules tied to deterministic verifiers, proven by fixtures and mutants.
+- [splice](https://github.com/andersonkxiass/splice): proposes mutants for untested rules with Claude; tether judges each one.
+- [docket](https://github.com/andersonkxiass/docket): keeps issue-tracker tickets in step with tether findings.
