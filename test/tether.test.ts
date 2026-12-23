@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
@@ -359,5 +359,92 @@ describe("init", () => {
   test("refuses a folder that already has a config", () => {
     const dir = contextRepo({ "tether.config.yaml": "repos: {}\n" });
     assert.equal(spawnSync(process.execPath, [cli, "init", dir]).status, 2);
+  });
+});
+
+describe("ratchet verifiers", () => {
+  /** A context whose measure prints the JSON stored in the repo's counts.json. */
+  const ratchetRepo = (counts: object, baseline: object) =>
+    contextRepo({
+      "tether.config.yaml": "repos:\n  api: ./api\n",
+      "api/counts.json": JSON.stringify(counts),
+      "baseline.json": JSON.stringify(baseline),
+      "rules/r.md": rule(
+        "id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: ratchet, cwd: target, measure: 'cat counts.json', baseline: baseline.json }",
+      ),
+    });
+  const load = async (root: string) => {
+    const config = loadConfig({ cwd: root });
+    return { config, rules: (await loadRegistry(config)).rules };
+  };
+
+  test("check passes at or under the baseline and fails above it", async () => {
+    const under = await load(ratchetRepo({ "a.ts": 1 }, { "a.ts": 2 }));
+    assert.equal((await check(under.config, under.rules))[0]!.outcome, "pass");
+    const over = await load(ratchetRepo({ "a.ts": 3, "new.ts": 1 }, { "a.ts": 2 }));
+    const [item] = await check(over.config, over.rules);
+    assert.equal(item!.outcome, "violation");
+    assert.match(item!.detail, /a\.ts: 3 \(baseline 2\)/);
+    assert.match(item!.detail, /new\.ts: 1 \(baseline 0\)/);
+  });
+
+  test("a measure that does not print a JSON object of numbers is an error", async () => {
+    const bad = await load(ratchetRepo({ "a.ts": -1 }, {}));
+    assert.equal((await check(bad.config, bad.rules))[0]!.outcome, "error");
+  });
+
+  test("ratchet lowers the baseline only with --write, and drops keys that reach 0", async () => {
+    const { ratchet } = await import("../src/ratchet.ts");
+    const root = ratchetRepo({ "a.ts": 1 }, { "a.ts": 3, "gone.ts": 2 });
+    const { config, rules } = await load(root);
+    const [dry] = await ratchet(config, rules, { write: false });
+    assert.equal(dry!.status, "tightenable");
+    assert.deepEqual(dry!.changes, [
+      { key: "a.ts", from: 3, to: 1 },
+      { key: "gone.ts", from: 2, to: 0 },
+    ]);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "baseline.json"), "utf8")), { "a.ts": 3, "gone.ts": 2 });
+    const [written] = await ratchet(config, rules, { write: true });
+    assert.equal(written!.status, "tightened");
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "baseline.json"), "utf8")), { "a.ts": 1 });
+  });
+
+  test("ratchet never lowers anything while a key is above its baseline", async () => {
+    const { ratchet } = await import("../src/ratchet.ts");
+    const root = ratchetRepo({ "a.ts": 5, "b.ts": 0 }, { "a.ts": 3, "b.ts": 2 });
+    const { config, rules } = await load(root);
+    const [item] = await ratchet(config, rules, { write: true });
+    assert.equal(item!.status, "blocked");
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "baseline.json"), "utf8")), { "a.ts": 3, "b.ts": 2 });
+  });
+
+  test("ratchet skips a rule when a repo in scope is missing", async () => {
+    const { ratchet } = await import("../src/ratchet.ts");
+    const root = ratchetRepo({ "a.ts": 0 }, { "a.ts": 3 });
+    const config = loadConfig({ cwd: root, repoPaths: ["api=/nonexistent/tether"] });
+    const [item] = await ratchet(config, (await loadRegistry(config)).rules, { write: true });
+    assert.equal(item!.status, "skipped");
+  });
+});
+
+describe("--rule and schemaVersion", () => {
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: example, encoding: "utf8" });
+
+  test("--rule runs only the named rules", () => {
+    const report = JSON.parse(run("check", "--rule", "PAY-003", "--json").stdout);
+    assert.deepEqual(
+      report.items.map((i: { rule: string }) => i.rule),
+      ["PAY-003"],
+    );
+  });
+
+  test("an unknown --rule is a usage error", () => {
+    assert.equal(run("gaps", "--rule", "NOPE-1").status, 2);
+  });
+
+  test("every --json output carries schemaVersion 1", () => {
+    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "index"]) {
+      assert.equal(JSON.parse(run(command, "--json").stdout).schemaVersion, 1, command);
+    }
   });
 });

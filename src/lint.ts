@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { Config } from "./config.ts";
 import type { Issue, Registry, Rule } from "./registry.ts";
+import { readBaseline } from "./verifiers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -30,8 +31,19 @@ export function lint(config: Config, registry: Registry, today: Date = new Date(
     if (verifier.kind === "command" && verifier.cwd === "context" && !verifier.run.includes("{target}")) {
       report("error", "command verifier must use {target}, or run with cwd: target, so it can run against repos and fixtures");
     }
-    if (verifier.kind === "command") {
-      const texts = [verifier.run, verifier.available_if ?? "", ...Object.values(verifier.env ?? {})];
+    if (verifier.kind === "ratchet") {
+      if (verifier.cwd === "context" && !verifier.measure.includes("{target}")) {
+        report("error", "ratchet measure must use {target}, or run with cwd: target, so it can run against repos and fixtures");
+      }
+      try {
+        readBaseline(verifier, config);
+      } catch (error) {
+        report("error", (error as Error).message);
+      }
+    }
+    if (verifier.kind === "command" || verifier.kind === "ratchet") {
+      const command = verifier.kind === "command" ? verifier.run : verifier.measure;
+      const texts = [command, verifier.available_if ?? "", ...Object.values(verifier.env ?? {})];
       for (const [, name] of texts.join("\n").matchAll(/\{repo:([^}]+)\}/g)) {
         if (!config.repos.has(name!)) report("error", `{repo:${name}} names a repo that is not in ${relative(config.root, config.file)}`);
       }

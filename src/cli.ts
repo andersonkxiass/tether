@@ -9,10 +9,17 @@ import { coverage, percent } from "./coverage.ts";
 import { gaps, type GapItem } from "./gaps.ts";
 import { init, InitError } from "./init.ts";
 import { lint } from "./lint.ts";
+import { ratchet, type RatchetItem } from "./ratchet.ts";
 import { contextTrailer, describe, provenance, type Provenance } from "./provenance.ts";
 import { loadRegistry, type Issue } from "./registry.ts";
 
 const VERSION = "0.1.0";
+
+/**
+ * Version of the --json output shape. Bumped on any breaking change to it (a removed or renamed
+ * field, a changed type); new fields do not bump it.
+ */
+const SCHEMA_VERSION = 1;
 
 /** Exit codes: 0 clean, 1 findings, 2 usage or config error, 3 a verifier could not run. */
 const EXIT = { ok: 0, findings: 1, usage: 2, verifier: 3 } as const;
@@ -27,12 +34,15 @@ Commands:
   coverage    Share of active rules enforced by a verifier, and proven by fixtures
   check       Run each active rule's verifier against the repos in its scope
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
+  ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
   index       Print the compact rules index for agents, within a token budget
 
 Options:
   --config <file>         tether.config.yaml (default: search from the current dir upwards)
   --repo <name>           Only this repo (repeatable). check and index
   --repo-path <name=dir>  Where a repo is checked out, overriding the config (repeatable)
+  --rule <id>             Only this rule (repeatable). check, gaps, ratchet
+  --write                 ratchet: write the lowered baselines
   --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
   --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
   --out <file>            index: write to a file instead of stdout
@@ -52,6 +62,8 @@ async function main(argv: string[]): Promise<number> {
         "repo-path": { type: "string", multiple: true },
         out: { type: "string" },
         changed: { type: "boolean", default: false },
+        rule: { type: "string", multiple: true },
+        write: { type: "boolean", default: false },
         base: { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -106,7 +118,15 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.usage;
     }
   }
-  const out = (data: unknown, text: () => string) => console.log(values.json ? JSON.stringify(data, null, 2) : text());
+  const ruleIds = values.rule ?? [];
+  const unknownRules = ruleIds.filter((id) => !registry.rules.some((r) => r.id === id));
+  if (unknownRules.length > 0) {
+    console.error(`tether: unknown rule ${unknownRules.join(", ")}`);
+    return EXIT.usage;
+  }
+  const selected = ruleIds.length > 0 ? registry.rules.filter((r) => ruleIds.includes(r.id)) : registry.rules;
+  const out = (data: object, text: () => string) =>
+    console.log(values.json ? JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...data }, null, 2) : text());
 
   switch (command) {
     case "lint": {
@@ -127,7 +147,7 @@ async function main(argv: string[]): Promise<number> {
     }
     case "check": {
       const changedSince = values.changed || values.base ? (values.base ?? "HEAD") : undefined;
-      const items = await check(config, registry.rules, { repos, changedSince });
+      const items = await check(config, selected, { repos, changedSince });
       const prov = await provenance(config, [...new Set(items.map((i) => i.repo))]);
       out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderCheck(items)}${trailerLine(config, prov)}`);
       if (items.some((i) => i.outcome === "violation")) return EXIT.findings;
@@ -135,7 +155,7 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.ok;
     }
     case "gaps": {
-      const items = await gaps(config, registry.rules);
+      const items = await gaps(config, selected);
       const repoNames = [...new Set(items.flatMap((i) => i.cases.map((c) => c.repo)).filter((r): r is string => Boolean(r)))];
       const prov = await provenance(config, repoNames);
       out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderGaps(items)}`);
@@ -143,11 +163,18 @@ async function main(argv: string[]): Promise<number> {
       if (items.some((i) => i.verdict === "error" || i.verdict === "unavailable")) return EXIT.verifier;
       return EXIT.ok;
     }
+    case "ratchet": {
+      const items = await ratchet(config, selected, { write: values.write });
+      out({ items }, () => renderRatchet(items, values.write));
+      if (items.some((i) => i.status === "blocked" || i.status === "tightenable")) return EXIT.findings;
+      if (items.some((i) => i.status === "error" || i.status === "unavailable" || i.status === "skipped")) return EXIT.verifier;
+      return EXIT.ok;
+    }
     case "index": {
       const index = buildAgentIndex(config, registry.rules, repos);
       const over = index.estimatedTokens > index.budgetTokens;
       if (values.out) writeFileSync(resolve(process.cwd(), values.out), index.text);
-      if (values.json) console.log(JSON.stringify(index, null, 2));
+      if (values.json) console.log(JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...index }, null, 2));
       else if (!values.out) process.stdout.write(index.text);
       console.error(`tether: index ~${index.estimatedTokens} tokens (budget ${index.budgetTokens})${over ? " OVER BUDGET" : ""}`);
       return over ? EXIT.findings : EXIT.ok;
@@ -171,6 +198,18 @@ const MARK: Record<string, string> = {
   manual: "hand",
   skipped: "skip",
 };
+
+function renderRatchet(items: RatchetItem[], write: boolean): string {
+  if (items.length === 0) return "no active ratchet rules";
+  const lines: string[] = [];
+  for (const item of items) {
+    lines.push(`${item.status.padEnd(11)} ${item.rule} ${item.baseline}`);
+    for (const c of item.changes) lines.push(`             ${c.key}: ${c.from} -> ${c.to}${c.to === 0 ? " (removed)" : ""}`);
+    if (item.detail) lines.push(indent(item.detail, 13));
+  }
+  if (!write && items.some((i) => i.status === "tightenable")) lines.push("\nrun with --write to lower these baselines");
+  return lines.join("\n");
+}
 
 function renderProvenance(prov: Provenance): string {
   const lines = [`context ${describe(prov.context)}`];

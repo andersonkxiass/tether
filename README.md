@@ -25,13 +25,19 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 | `tether coverage` | How much of the active policy is enforced, and how much is proven? | registry errors |
 | `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
+| `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
 
 Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier could not run
 (crashed, timed out, or its tool is not installed).
 
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
-for CI checkouts), `--changed` / `--base <ref>` (check), `--out <file>` (index), `--json`.
+for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet), `--changed` / `--base <ref>`
+(check), `--write` (ratchet), `--out <file>` (index), `--json`.
+
+`--json` output always carries `schemaVersion` (currently `1`). It is bumped on any breaking
+change to the shape (a field removed, renamed or retyped); new fields do not bump it. Tools built
+on tether should check it.
 
 ## Running only what a change touches
 
@@ -120,6 +126,20 @@ Verifier kinds:
 - Preconditions (`command` and `semgrep`): `requires` lists executables that must be on PATH;
   `available_if` is a shell command that must exit 0 first (a database probe, a tool installed
   in the repo). A failed precondition reports **unavailable**, never a violation.
+- `ratchet`: for debt that may only shrink. `measure` is a command (same placeholders and options
+  as `command`) that prints a JSON object of non-negative numbers, such as offending references
+  per file; `baseline` is a JSON file of the allowed numbers, where a missing key allows 0. Any
+  key above its baseline is a violation. `tether ratchet` reports keys that dropped and
+  `--write` lowers the baseline to match, removing keys that reach 0. It never raises a number,
+  does nothing while any key is above its baseline, and measures every repo in scope (the
+  highest count wins), so a repo that is missing never lets a baseline drop.
+
+  ```yaml
+  verifier:
+    kind: ratchet
+    measure: node verifiers/legacy-references.mjs {target}
+    baseline: verifiers/legacy-references.baseline.json
+  ```
 - `manual`: checked by people; `how` records how. Counted in coverage so the share of unenforced
   policy stays visible.
 

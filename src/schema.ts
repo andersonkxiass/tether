@@ -37,6 +37,23 @@ const commandVerifier = z
   })
   .strict();
 
+const ratchetVerifier = z
+  .object({
+    kind: z.literal("ratchet"),
+    /**
+     * Shell command that measures, printing a JSON object of non-negative numbers on stdout
+     * (e.g. offending references per file). Same placeholders as `run`. Must exit 0.
+     */
+    measure: z.string().min(1),
+    /** JSON file (relative to the context root) with the allowed numbers; a missing key allows 0. */
+    baseline: z.string().min(1),
+    paths: pathList.optional(),
+    cwd: z.enum(["context", "target"]).default("context"),
+    env: z.record(z.string(), z.string()).optional(),
+    ...preconditions,
+  })
+  .strict();
+
 const semgrepVerifier = z
   .object({
     kind: z.literal("semgrep"),
@@ -55,7 +72,7 @@ const manualVerifier = z
   })
   .strict();
 
-export const verifierSchema = z.discriminatedUnion("kind", [commandVerifier, semgrepVerifier, manualVerifier]);
+export const verifierSchema = z.discriminatedUnion("kind", [commandVerifier, ratchetVerifier, semgrepVerifier, manualVerifier]);
 
 export const ruleSchema = z
   .object({
@@ -126,6 +143,7 @@ export const configSchema = z
 
 export type RuleData = z.output<typeof ruleSchema>;
 export type Verifier = z.output<typeof verifierSchema>;
+export type RatchetVerifier = z.output<typeof ratchetVerifier>;
 export type ConfigData = z.output<typeof configSchema>;
 
 function isRegex(value: string): boolean {
