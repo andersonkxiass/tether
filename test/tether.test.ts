@@ -47,7 +47,7 @@ describe("frontmatter", () => {
 });
 
 describe("team", () => {
-  const team = "---\npeople:\n  - handle: ana\n    roles: [backend, lead]\n    jira: acc-1\n  - handle: bo\n    roles: [mobile]\n---\nWho is who.\n";
+  const team = "---\npeople:\n  - handle: ana\n    roles: [backend, lead]\n    accounts: { github: ana-gh, jira: acc-1 }\n  - handle: bo\n    roles: [mobile]\n---\nWho is who.\n";
   const owned = (id: string, owner: string) =>
     rule(`id: ${id}\ntitle: ${id}\nowner: ${owner}\nstatus: active\nscope: [api]\nverifier: { kind: manual }`);
 
@@ -87,7 +87,7 @@ describe("team", () => {
     const result = spawnSync(process.execPath, [cli, "rules", "--json"], { cwd: root, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     const [only] = JSON.parse(result.stdout).rules;
-    assert.deepEqual(only.owners, [{ handle: "ana", roles: ["backend", "lead"], jira: "acc-1" }]);
+    assert.deepEqual(only.owners, [{ handle: "ana", roles: ["backend", "lead"], accounts: { github: "ana-gh", jira: "acc-1" } }]);
   });
 });
 

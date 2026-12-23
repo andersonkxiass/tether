@@ -156,8 +156,8 @@ export const teamSchema = z
             handle: slug,
             /** Rules can also name `role:<role>`. */
             roles: z.array(slug).min(1),
-            /** Issue-tracker account id, for tools that assign tickets (never an email). */
-            jira: z.string().min(1).optional(),
+            /** Account per issue tracker (github, jira, clickup, ...), for tools that assign tickets. Never an email. */
+            accounts: z.record(slug, z.string().min(1)).optional(),
           })
           .strict(),
       )

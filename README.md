@@ -202,7 +202,9 @@ The team file is Markdown with the people in its frontmatter; the body is free p
 people:
   - handle: ana
     roles: [backend, payments-lead]
-    jira: 5b10ac8d82e05b22cc7d4ef5   # optional account id for tools that assign tickets
+    accounts:                        # optional, per issue tracker, for tools that assign tickets
+      github: ana-gh
+      jira: 5b10ac8d82e05b22cc7d4ef5
   - handle: bo
     roles: [mobile]
 ---
