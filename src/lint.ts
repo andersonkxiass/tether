@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import type { Config } from "./config.ts";
 import type { Issue, Registry, Rule } from "./registry.ts";
+import { loadTeam, resolveOwner } from "./team.ts";
 import { readBaseline } from "./verifiers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -10,6 +11,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function lint(config: Config, registry: Registry, today: Date = new Date()): Issue[] {
   const issues: Issue[] = [...registry.issues];
   const firstFileById = new Map<string, string>();
+  const team = loadTeam(config);
+  if (team) {
+    const teamFile = relative(config.root, config.team!);
+    for (const message of team.errors) issues.push({ severity: "error", file: teamFile, message });
+  }
 
   for (const rule of registry.rules) {
     const file = relative(config.root, rule.file);
@@ -19,6 +25,11 @@ export function lint(config: Config, registry: Registry, today: Date = new Date(
     const seen = firstFileById.get(rule.id);
     if (seen) report("error", `duplicate id, also defined in ${seen}`);
     else firstFileById.set(rule.id, file);
+
+    if (team && team.errors.length === 0 && resolveOwner(rule.owner, team).length === 0) {
+      const what = rule.owner.startsWith("role:") ? "nobody in the team file has role" : "owner is not in the team file:";
+      report("error", `${what} ${rule.owner.replace(/^role:/, "")}`);
+    }
 
     for (const repo of rule.scope) {
       if (!config.repos.has(repo)) report("error", `scope names repo "${repo}", which is not in ${relative(config.root, config.file)}`);

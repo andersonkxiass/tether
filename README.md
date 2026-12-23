@@ -188,7 +188,30 @@ index:
 review:
   warnDays: 30                # warn this many days before review_by
 timeoutSeconds: 300           # per verifier run
+team: TEAM.md                 # optional: who rules can name as owner
 ```
+
+### Owners and the team file
+
+Without `team`, `owner` is free text. With it, `owner` must be a `handle` from the team file or
+`role:<role>` held by at least one person, and `tether lint` reports any other owner as an error.
+The team file is Markdown with the people in its frontmatter; the body is free prose:
+
+```markdown
+---
+people:
+  - handle: ana
+    roles: [backend, payments-lead]
+    jira: 5b10ac8d82e05b22cc7d4ef5   # optional account id for tools that assign tickets
+  - handle: bo
+    roles: [mobile]
+---
+Who does what, how to reach the team, rotation notes.
+```
+
+`tether rules --json` adds `owners` to each rule: the people its owner resolves to, so a tool
+that opens tickets for overdue reviews or violations can assign them without guessing. Keep
+contact data out of it (no emails or phone numbers): every agent reads this repo.
 
 ## Example
 

@@ -17,6 +17,8 @@ export interface Config {
   budgetTokens: number;
   warnDays: number;
   timeoutMs: number;
+  /** Absolute path of the team file, when configured. */
+  team?: string;
 }
 
 export class ConfigError extends Error {}
@@ -78,5 +80,6 @@ export function loadConfig(options: LoadConfigOptions): Config {
     budgetTokens: result.data.index.budgetTokens,
     warnDays: result.data.review.warnDays,
     timeoutMs: result.data.timeoutSeconds * 1000,
+    team: result.data.team === undefined ? undefined : resolve(root, result.data.team),
   };
 }

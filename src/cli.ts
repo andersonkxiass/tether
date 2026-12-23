@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { loadTeam, resolveOwner } from "./team.ts";
 import { existsSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -188,7 +189,12 @@ async function main(argv: string[]): Promise<number> {
       return EXIT.ok;
     }
     case "rules": {
-      const rules = selected.map(({ file, ...rest }) => ({ ...rest, file: relative(config.root, file) }));
+      const team = loadTeam(config);
+      const rules = selected.map(({ file, ...rest }) => ({
+        ...rest,
+        file: relative(config.root, file),
+        ...(team ? { owners: resolveOwner(rest.owner, team) } : {}),
+      }));
       out(
         { root: config.root, repos: Object.fromEntries(config.repos), rules },
         () => rules.map((r) => `${r.id.padEnd(10)} ${r.status.padEnd(10)} ${r.verifier.kind.padEnd(8)} ${r.title}`).join("\n"),

@@ -138,6 +138,30 @@ export const configSchema = z
       .default({ warnDays: 14 }),
     /** Per-verifier-run timeout. */
     timeoutSeconds: z.number().int().positive().default(300),
+    /** Markdown file, relative to the config, whose frontmatter lists the people rules can name as owner. */
+    team: z.string().min(1).optional(),
+  })
+  .strict();
+
+const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "letters, digits, '.', '_' or '-'");
+
+/** Frontmatter of the team file. */
+export const teamSchema = z
+  .object({
+    people: z
+      .array(
+        z
+          .object({
+            /** What rules write in `owner`. */
+            handle: slug,
+            /** Rules can also name `role:<role>`. */
+            roles: z.array(slug).min(1),
+            /** Issue-tracker account id, for tools that assign tickets (never an email). */
+            jira: z.string().min(1).optional(),
+          })
+          .strict(),
+      )
+      .min(1),
   })
   .strict();
 
@@ -145,6 +169,7 @@ export type RuleData = z.output<typeof ruleSchema>;
 export type Verifier = z.output<typeof verifierSchema>;
 export type RatchetVerifier = z.output<typeof ratchetVerifier>;
 export type ConfigData = z.output<typeof configSchema>;
+export type TeamData = z.output<typeof teamSchema>;
 
 function isRegex(value: string): boolean {
   try {

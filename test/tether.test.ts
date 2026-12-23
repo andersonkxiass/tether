@@ -46,6 +46,51 @@ describe("frontmatter", () => {
   });
 });
 
+describe("team", () => {
+  const team = "---\npeople:\n  - handle: ana\n    roles: [backend, lead]\n    jira: acc-1\n  - handle: bo\n    roles: [mobile]\n---\nWho is who.\n";
+  const owned = (id: string, owner: string) =>
+    rule(`id: ${id}\ntitle: ${id}\nowner: ${owner}\nstatus: active\nscope: [api]\nverifier: { kind: manual }`);
+
+  test("lint: an owner is a handle or role:<role> from the team file", async () => {
+    const root = contextRepo({
+      "tether.config.yaml": "team: TEAM.md\nrepos:\n  api: ./api\n",
+      "TEAM.md": team,
+      "rules/a.md": owned("T-1", "ana"),
+      "rules/b.md": owned("T-2", "role:mobile"),
+      "rules/c.md": owned("T-3", "carla"),
+      "rules/d.md": owned("T-4", "role:design"),
+    });
+    const config = loadConfig({ cwd: root });
+    const errors = lint(config, await loadRegistry(config)).filter((i) => i.severity === "error").map((i) => i.message);
+    assert.deepEqual(errors.sort(), ["T-3: owner is not in the team file: carla", "T-4: nobody in the team file has role design"]);
+  });
+
+  test("lint: a broken team file is one error, not one per rule", async () => {
+    const root = contextRepo({
+      "tether.config.yaml": "team: TEAM.md\nrepos:\n  api: ./api\n",
+      "TEAM.md": "---\npeople:\n  - handle: ana\n    roles: [x]\n  - handle: ana\n    roles: [y]\n---\n",
+      "rules/a.md": owned("T-1", "nobody"),
+    });
+    const config = loadConfig({ cwd: root });
+    const errors = lint(config, await loadRegistry(config)).filter((i) => i.severity === "error");
+    assert.deepEqual(errors.map((i) => [i.file, i.message]), [["TEAM.md", "TEAM.md: duplicate handle ana"]]);
+  });
+
+  test("no team in the config: owner stays free text", async () => {
+    const root = contextRepo({ "tether.config.yaml": "repos:\n  api: ./api\n", "rules/a.md": owned("T-1", "anyone") });
+    const config = loadConfig({ cwd: root });
+    assert.deepEqual(lint(config, await loadRegistry(config)).filter((i) => i.severity === "error"), []);
+  });
+
+  test("rules --json resolves owners to people", () => {
+    const root = contextRepo({ "tether.config.yaml": "team: TEAM.md\nrepos:\n  api: ./api\n", "TEAM.md": team, "rules/a.md": owned("T-1", "role:lead") });
+    const result = spawnSync(process.execPath, [cli, "rules", "--json"], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const [only] = JSON.parse(result.stdout).rules;
+    assert.deepEqual(only.owners, [{ handle: "ana", roles: ["backend", "lead"], jira: "acc-1" }]);
+  });
+});
+
 describe("lint", () => {
   test("reports schema errors, duplicates, unknown scopes, missing refs and overdue reviews", async () => {
     const base = "owner: t\nstatus: active\nscope: [api]";
