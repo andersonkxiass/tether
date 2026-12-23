@@ -23,7 +23,7 @@ export interface CheckOptions {
 /** Runs every active rule's verifier against each repo in its scope. */
 export async function check(config: Config, rules: Rule[], options: CheckOptions = {}): Promise<CheckItem[]> {
   const onlyRepos = options.repos ?? [];
-  const changes = new Map<string, Promise<string[]>>();
+  const changes = new Map<string, Promise<string[] | null>>();
   const items: CheckItem[] = [];
   for (const rule of rules) {
     if (rule.status !== "active") continue;
@@ -42,14 +42,14 @@ export async function check(config: Config, rules: Rule[], options: CheckOptions
       const since = options.changedSince;
       if (since !== undefined) {
         if (!changes.has(repo)) changes.set(repo, changedFiles(repoPath, since, config));
-        let files: string[];
+        let files: string[] | null;
         try {
           files = await changes.get(repo)!;
         } catch (error) {
           items.push({ ...base, outcome: "error", detail: (error as Error).message });
           continue;
         }
-        if (!touches(rule, files)) {
+        if (files !== null && !touches(rule, files)) {
           items.push({ ...base, outcome: "skipped", detail: `no watched file changed since ${since}` });
           continue;
         }

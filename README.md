@@ -47,7 +47,8 @@ on tether should check it.
 (working tree and untracked files included); `--base <ref>` compares with another ref, such as
 `origin/main` in CI. A rule says what it cares about with `watch` globs (`**` crosses folders,
 `*` stays in one); without `watch`, its verifier's `paths` are used as prefixes, and a rule with
-neither runs on any change.
+neither runs on any change. A repo that is a plain folder, not a git work tree, has no history to
+compare, so every rule on it runs.
 
 ```yaml
 watch:

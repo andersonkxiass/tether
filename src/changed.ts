@@ -3,7 +3,13 @@ import type { Rule } from "./registry.ts";
 import { exec } from "./verifiers.ts";
 
 /** Files changed in a repo relative to `base` (working tree, staged or not) plus untracked files. */
-export async function changedFiles(repoPath: string, base: string, config: Config): Promise<string[]> {
+/**
+ * Files changed in a repo since `base`, or null when the repo is not a git work tree (a plain
+ * folder has no history, so every rule on it runs).
+ */
+export async function changedFiles(repoPath: string, base: string, config: Config): Promise<string[] | null> {
+  const inside = await exec("git rev-parse --is-inside-work-tree", null, repoPath, config.timeoutMs);
+  if (inside.code !== 0 || inside.output.trim() !== "true") return null;
   const quoted = `'${base.replaceAll("'", `'\\''`)}'`;
   const diff = await exec(`git diff --name-only ${quoted} --`, null, repoPath, config.timeoutMs);
   if (diff.code !== 0) throw new Error(`git diff against ${base} failed in ${repoPath}: ${diff.output.trim()}`);

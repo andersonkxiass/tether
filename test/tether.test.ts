@@ -352,6 +352,19 @@ describe("check --changed", () => {
     const outcomes = Object.fromEntries((await check(config, (await loadRegistry(config)).rules, { changedSince: "HEAD" })).map((i) => [i.rule, i.outcome]));
     assert.deepEqual(outcomes, { "R-1": "pass", "R-2": "skipped", "R-3": "skipped", "R-4": "pass" });
   });
+
+  test("a repo that is a plain folder, not a git work tree, runs every rule", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "tether-plain-"));
+    temps.push(folder);
+    writeFileSync(join(folder, "a.md"), "a\n");
+    const root = contextRepo({
+      "tether.config.yaml": `repos:\n  notes: '${folder}'\n`,
+      "rules/notes.md": rule("id: R-1\ntitle: notes\nowner: t\nstatus: active\nscope: [notes]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: '*.md'"),
+    });
+    const config = loadConfig({ cwd: root });
+    const [item] = await check(config, (await loadRegistry(config)).rules, { changedSince: "HEAD" });
+    assert.equal(item!.outcome, "pass");
+  });
 });
 
 describe("init", () => {
