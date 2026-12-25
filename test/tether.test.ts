@@ -12,6 +12,8 @@ import { coverage } from "../src/coverage.ts";
 import { gaps } from "../src/gaps.ts";
 import { lint } from "../src/lint.ts";
 import { loadRegistry, parseFrontmatter } from "../src/registry.ts";
+import type { Verifier } from "../src/schema.ts";
+import { exec, runVerifier } from "../src/verifiers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const example = resolve(here, "../examples/context-payments");
@@ -217,6 +219,31 @@ describe("cli", () => {
   test("coverage exits 0 on the example", () => {
     // Not lint: lint depends on today's date versus review_by, and the example's dates will pass.
     assert.equal(run("coverage").status, 0);
+  });
+});
+
+describe("long output", () => {
+  const prints = (script: string) => exec(`${process.execPath} -e ${JSON.stringify(script)}`, null, here, 20_000);
+
+  test("a violation keeps the first and the last lines of a long output", async () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos:\n  api: ./api\n",
+      "api/noisy.mjs": "console.log('FIRST'); for (let i = 0; i < 5000; i++) console.log('line ' + i); console.log('LAST'); process.exitCode = 1;",
+      "rules/a.md": rule("id: L-1\ntitle: noisy\nowner: x\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: node noisy.mjs }"),
+    });
+    const config = loadConfig({ cwd: root });
+    const verifier = { kind: "command", cwd: "target", run: "node noisy.mjs" } as Verifier;
+    const result = await runVerifier(verifier, [join(root, "api")], config, join(root, "api"));
+    assert.equal(result.outcome, "violation");
+    assert.match(result.detail, /^FIRST\n/);
+    assert.match(result.detail, /\nLAST$/);
+    assert.equal(result.detail.split("…(truncated)…").length, 2);
+    assert.ok(result.detail.length < 2100);
+  });
+
+  test("output that fits is not cut or marked", async () => {
+    const result = await prints("console.log('x'.repeat(12000))");
+    assert.equal(result.output, `${"x".repeat(12000)}\n`);
   });
 });
 

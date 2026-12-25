@@ -21,6 +21,9 @@ export interface RunResult {
 }
 
 const MAX_DETAIL = 2000;
+/** Part of MAX_DETAIL kept from the start; the rest comes from the end, where test runners print the failure. */
+const HEAD_DETAIL = 800;
+const TRUNCATED = "\n…(truncated)…\n";
 
 type Runnable = Exclude<Verifier, { kind: "manual" }>;
 
@@ -182,7 +185,7 @@ function fromExit(result: ExecResult): RunResult {
 
 export interface ExecResult {
   code: number | null;
-  /** stdout and stderr interleaved, capped: for reports. */
+  /** stdout and stderr interleaved, middle dropped when long: for reports. */
   output: string;
   /** stdout alone, for machine-readable output. */
   stdout: string;
@@ -197,11 +200,20 @@ export function exec(command: string, args: string[] | null, cwd: string, timeou
       args === null
         ? spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"] })
         : spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let output = "";
+    let head = "";
+    let tail = "";
+    let dropped = false;
     const stdout: Buffer[] = [];
     let timedOut = false;
     const append = (chunk: Buffer) => {
-      if (output.length < MAX_DETAIL * 4) output += chunk.toString("utf8");
+      const text = chunk.toString("utf8");
+      const room = MAX_DETAIL * 4 - head.length;
+      head += text.slice(0, room);
+      tail += text.slice(room);
+      if (tail.length > MAX_DETAIL * 4) {
+        tail = tail.slice(-MAX_DETAIL * 4);
+        dropped = true;
+      }
     };
     child.stdout.on("data", (chunk: Buffer) => {
       stdout.push(chunk);
@@ -218,6 +230,7 @@ export function exec(command: string, args: string[] | null, cwd: string, timeou
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      const output = dropped ? `${head}${TRUNCATED}${tail}` : head + tail;
       done({ code, output, stdout: Buffer.concat(stdout).toString("utf8"), missing: false, timedOut });
     });
   });
@@ -229,5 +242,6 @@ function shellQuote(value: string): string {
 
 function trim(text: string): string {
   const clean = text.trim();
-  return clean.length > MAX_DETAIL ? `${clean.slice(0, MAX_DETAIL)}\n…(truncated)` : clean;
+  if (clean.length <= MAX_DETAIL) return clean;
+  return `${clean.slice(0, HEAD_DETAIL)}${TRUNCATED}${clean.slice(HEAD_DETAIL - MAX_DETAIL)}`;
 }
