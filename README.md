@@ -257,12 +257,9 @@ npm run build       # dist/, for the tether bin
 Command verifiers run shell commands from rule files. Treat the rule, verifier and fixture
 folders like CI configuration: protect them with CODEOWNERS and review changes to them.
 
-## Not yet
+## Roadmap
 
-- Generated mutants (Stryker, PIT, mutmut) next to hand-written fixtures.
-- More verifier kinds: ast-grep, Conftest, ArchUnit, test runners with a rule filter.
-- Drift proposals (outside the core, which stays deterministic): when a verifier fails, an agent
-  drafts the matching rule or code change for a person to review.
+What comes next, and what is not planned: [ROADMAP.md](ROADMAP.md).
 
 ## Related
 
