@@ -6,6 +6,8 @@ change between minor versions.
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-26
+
 ### Added
 
 - `docs` and `load.always` take `{repo:<name>}/<glob>`, for documents that live beside the code. It
