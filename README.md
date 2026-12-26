@@ -160,10 +160,11 @@ the same form. Then:
   largest first. A rule that looks at the whole repo covers no folder in particular, so it does not
   count. It exits 1 when a document maps to code that does not exist; uncovered code is information,
   not a failure.
-- `tether map --suggest` proposes links to add, from work that changed both the document and the code:
-  commits that name the same ticket key (`SHOP-12`), in any repo, or one commit that changed both when
-  they share a repo. It needs at least two per link. These are guesses, and many will be wrong: read
-  both before adding one. A document that rarely changes gets no suggestion.
+- `tether map --suggest` proposes up to three links per document and repo. Paths that the document's
+  text names come first, most often named first; a name that fits several files is ignored. Then comes
+  code changed by the same work, at least twice: commits that name the same ticket key (`SHOP-12`), in
+  any repo, or one commit that changed both when they share a repo. These are guesses, and many will be
+  wrong: read both before adding one.
 - `tether budget` estimates the context an agent loads for the current change: the files every session
   loads, the rule index, and the rules and documents about the changed code. `--base <ref>` counts
   everything since a ref. It does not count the code itself and cannot see what a session really uses;

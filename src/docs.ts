@@ -144,7 +144,7 @@ function foldersOf(file: string): string[] {
 }
 
 /** Files git tracks in a repo, relative to it, or why they cannot be listed. */
-async function trackedFiles(path: string, config: Config): Promise<string[] | string> {
+export async function trackedFiles(path: string, config: Config): Promise<string[] | string> {
   if (!existsSync(path)) return `repo path not found: ${path}`;
   const result = await exec("git", ["ls-files", "-z"], path, config.timeoutMs);
   if (result.code !== 0) return "not a git checkout";

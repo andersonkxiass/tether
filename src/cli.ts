@@ -66,7 +66,7 @@ Options:
                           docs: judge the commits since the branch left this ref (required)
                           guard: compare with where the branch left this ref (default HEAD)
   --context-ref <ref>     check: judge with the context repo's rules at this git ref
-  --suggest               map: propose links from commits and ticket keys that documents and code share, for a person to review
+  --suggest               map: propose links from the paths documents name and the commits they share with code, for a person to review
   --strict                lint, gaps: a rule with no violating fixture or mutant fails
   --out <file>            index, report: write to a file instead of stdout
   --format <md|json>      report: Markdown (default) or JSON (same as --json)
@@ -382,12 +382,16 @@ function renderMap(map: CodeMap): string {
 }
 
 function renderSuggestions(suggestions: Suggestion[]): string {
-  if (suggestions.length === 0) return "no suggestions: no document shares two commits or ticket keys with a folder it does not cover yet";
+  if (suggestions.length === 0) return "no suggestions: no document names code it does not cover yet, or shares two commits or ticket keys with it";
   const lines = suggestions.map((s) => {
     const shared = [...s.tickets, ...s.commits.map((id) => id.slice(0, 8))];
-    return `${s.doc}\n  covers: { ${s.repo}: ["${s.glob}"] }   # ${shared.length} shared: ${shared.slice(0, 5).join(", ")}${shared.length > 5 ? ", ..." : ""}`;
+    const why = [
+      ...(s.mentions > 0 ? [`named ${s.mentions} time(s)`] : []),
+      ...(shared.length > 0 ? [`${shared.length} shared: ${shared.slice(0, 5).join(", ")}${shared.length > 5 ? ", ..." : ""}`] : []),
+    ];
+    return `${s.doc}\n  covers: { ${s.repo}: ["${s.glob}"] }   # ${why.join("; ")}`;
   });
-  return `${lines.join("\n")}\n\nguesses from commit history: read the document and the code before adding one`;
+  return `${lines.join("\n")}\n\nguesses from the text and the commit history: read the document and the code before adding one`;
 }
 
 function renderDrift({ items, problems, issues }: Drift & { issues: Issue[] }, context: string): string {

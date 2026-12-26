@@ -10,12 +10,13 @@ change between minor versions.
 
 - `docs` and `load.always` take `{repo:<name>}/<glob>`, for documents that live beside the code. It
   follows `--repo-path`.
-- `docs --json` items have `sameRepo`; `map --suggest --json` items have `commits`.
+- `docs --json` items have `sameRepo`; `map --suggest --json` items have `commits` and `mentions`.
 
 ### Changed
 
-- `map --suggest` also counts commits that changed a document and code together when they share a repo,
-  proposes single files as well as folders, and ranks code that everything touches lower.
+- `map --suggest` proposes the code that a document names in its text first. It also counts commits that
+  changed a document and code together when they share a repo, proposes single files as well as folders,
+  and ranks code that everything touches lower.
 - `guard` prints one line for a finding that affects many rules. Its JSON still has one entry per rule.
 
 ### Fixed

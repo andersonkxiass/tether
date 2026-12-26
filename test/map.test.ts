@@ -97,8 +97,20 @@ describe("map --suggest", () => {
     const { status, data } = run(context, "map", "--suggest");
     assert.equal(status, 0);
     // Not src (one ticket), not tools (one ticket), and not for pay.md, which already covers the folder.
-    assert.deepEqual(data.suggestions, [{ doc: "docs/auth.md", repo: "app", glob: "src/auth/**", tickets: ["SHOP-1", "SHOP-2"], commits: [] }]);
+    assert.deepEqual(data.suggestions, [{ doc: "docs/auth.md", repo: "app", glob: "src/auth/**", tickets: ["SHOP-1", "SHOP-2"], commits: [], mentions: 0 }]);
     assert.equal(run(context, "check", "--suggest").status, 2);
+  });
+
+  test("paths the text names come first; ambiguous, covered and unknown ones do not count", () => {
+    const { app, context } = project();
+    write(context, { "tether.config.yaml": `repos: { app: '${app}' }\ndocs: docs/*.md\n` });
+    commit(app, "SHOP-1 SHOP-2", { "src/auth/session.ts": "1", "src/auth/[id]/page.ts": "1", "lib/a/index.ts": "1", "lib/b/index.ts": "1", "tools/t.ts": "1", "test/x.ts": "1" });
+    commit(context, "SHOP-1 SHOP-2", {
+      "docs/names.md": "---\ncovers: { app: tools/** }\n---\nSee `session.ts:12`, (src/auth/session.ts) and [page](../src/auth/[id]/page.ts).\nNot index.ts, t.ts, gone.ts, the test folder or https://example.com/a.\n",
+      "docs/folder.md": "Files in `lib/a/`, lib/a/** and a/index.ts.\n",
+    });
+    const found = run(context, "map", "--suggest").data.suggestions.filter((s: { mentions: number }) => s.mentions > 0).map((s: { doc: string; glob: string; mentions: number }) => [s.doc, s.glob, s.mentions]);
+    assert.deepEqual(found, [["docs/folder.md", "lib/a/**", 2], ["docs/names.md", "src/auth/session.ts", 2], ["docs/names.md", "src/auth/[id]/page.ts", 1]]);
   });
 
   test("a file is proposed instead of the busy folder it is in", () => {
