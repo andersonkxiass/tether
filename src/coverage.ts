@@ -1,4 +1,4 @@
-import { isProvable } from "./lint.ts";
+import type { GapItem } from "./gaps.ts";
 import type { Rule } from "./registry.ts";
 
 export interface CoverageRow {
@@ -6,13 +6,16 @@ export interface CoverageRow {
   active: number;
   /** Rules with a verifier that runs (not manual). */
   executable: number;
-  /** Executable rules with at least one violating fixture or mutant. */
+  /** Executable rules whose verifier passed `gaps`: it caught every violating case and flagged no conforming one. */
   proven: number;
+  /** Executable rules `gaps` could not judge here (verifier unavailable or crashed). Not counted as proven. */
+  unjudged: number;
   manual: number;
 }
 
-/** Static coverage: how much of the documented policy is enforced by something that runs. */
-export function coverage(rules: Rule[]): { total: CoverageRow; byScope: CoverageRow[] } {
+/** How much of the documented policy is enforced by something that runs, and proven by the `gaps` results given. */
+export function coverage(rules: Rule[], judged: GapItem[]): { total: CoverageRow; byScope: CoverageRow[] } {
+  const verdicts = new Map(judged.map((item) => [item.rule, item.verdict]));
   const total = emptyRow("all");
   const byScope = new Map<string, CoverageRow>();
   for (const rule of rules) {
@@ -23,7 +26,9 @@ export function coverage(rules: Rule[]): { total: CoverageRow; byScope: Coverage
       if (rule.verifier.kind === "manual") row.manual += 1;
       else {
         row.executable += 1;
-        if (isProvable(rule)) row.proven += 1;
+        const verdict = verdicts.get(rule.id);
+        if (verdict === "caught") row.proven += 1;
+        if (verdict === "unavailable" || verdict === "error") row.unjudged += 1;
       }
     }
   }
@@ -31,7 +36,7 @@ export function coverage(rules: Rule[]): { total: CoverageRow; byScope: Coverage
 }
 
 function emptyRow(scope: string): CoverageRow {
-  return { scope, active: 0, executable: 0, proven: 0, manual: 0 };
+  return { scope, active: 0, executable: 0, proven: 0, unjudged: 0, manual: 0 };
 }
 
 export function percent(part: number, whole: number): string {

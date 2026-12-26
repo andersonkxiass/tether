@@ -25,7 +25,7 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 |---|---|---|
 | `tether init [dir]` | Starts a context repo: config, one rule, its verifier and fixtures | — |
 | `tether lint` | Is the registry well formed? (schema, ids, scopes, refs, review dates) | any error |
-| `tether coverage` | How much of the active policy is enforced, and how much is proven? | registry errors |
+| `tether coverage` | How much of the active policy is enforced, and how much is proven? (runs `gaps`) | registry errors |
 | `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |

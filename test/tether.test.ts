@@ -9,7 +9,7 @@ import { buildAgentIndex } from "../src/agent-index.ts";
 import { check } from "../src/check.ts";
 import { loadConfig } from "../src/config.ts";
 import { coverage } from "../src/coverage.ts";
-import { gaps } from "../src/gaps.ts";
+import { gaps, type Verdict } from "../src/gaps.ts";
 import { lint } from "../src/lint.ts";
 import { loadRegistry, parseFrontmatter } from "../src/registry.ts";
 import type { Verifier } from "../src/schema.ts";
@@ -156,7 +156,12 @@ describe("example: context-payments", async () => {
   });
 
   test("coverage counts executable and proven rules", () => {
-    assert.deepEqual(coverage(rules).total, { scope: "all", active: 5, executable: 4, proven: 3, manual: 1 });
+    const judged = (verdicts: Record<string, Verdict>) => Object.entries(verdicts).map(([rule, verdict]) => ({ rule, title: rule, verdict, cases: [] }));
+    const all = judged({ "PAY-001": "caught", "PAY-002": "caught", "PAY-003": "caught", "PAY-004": "manual", "PAY-005": "untested" });
+    assert.deepEqual(coverage(rules, all).total, { scope: "all", active: 5, executable: 4, proven: 3, unjudged: 0, manual: 1 });
+    // Having fixtures is not proof: only a verifier that caught them counts.
+    const worse = judged({ "PAY-001": "gap", "PAY-002": "unavailable", "PAY-003": "false-positive", "PAY-004": "manual", "PAY-005": "error" });
+    assert.deepEqual(coverage(rules, worse).total, { scope: "all", active: 5, executable: 4, proven: 0, unjudged: 2, manual: 1 });
   });
 
   test("the agent index has one line per rule and stays within budget", () => {

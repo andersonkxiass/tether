@@ -32,7 +32,7 @@ Usage: tether <command> [options]
 Commands:
   init [dir]  Start a context repo: config, one example rule, its verifier and fixtures
   lint        Validate the rule registry (schema, ids, scopes, refs, review dates)
-  coverage    Share of active rules enforced by a verifier, and proven by fixtures
+  coverage    Share of active rules enforced by a verifier, and proven by running gaps
   check       Run each active rule's verifier against the repos in its scope
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
@@ -140,13 +140,13 @@ async function main(argv: string[]): Promise<number> {
       return issues.some((i) => i.severity === "error") ? EXIT.findings : EXIT.ok;
     }
     case "coverage": {
-      const result = coverage(registry.rules);
+      const result = coverage(registry.rules, await gaps(config, registry.rules));
       out(result, () => {
         const rows = [result.total, ...result.byScope].map(
           (r) =>
             `${r.scope.padEnd(24)} ${String(r.active).padStart(6)} ${percent(r.executable, r.active).padStart(10)} ${percent(r.proven, r.active).padStart(7)} ${String(r.manual).padStart(6)}`,
         );
-        return [`${"scope".padEnd(24)} ${"active".padStart(6)} ${"executable".padStart(10)} ${"proven".padStart(7)} ${"manual".padStart(6)}`, ...rows].join("\n");
+        return [`${"scope".padEnd(24)} ${"active".padStart(6)} ${"executable".padStart(10)} ${"proven".padStart(7)} ${"manual".padStart(6)}`, ...rows, ...(result.total.unjudged > 0 ? [`\n${result.total.unjudged} rule(s) could not be judged here, so they do not count as proven: see tether gaps`] : [])].join("\n");
       });
       return registry.issues.length > 0 ? EXIT.findings : EXIT.ok;
     }
