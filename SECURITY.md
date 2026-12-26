@@ -11,7 +11,8 @@ response time. You will be credited in the advisory unless you ask not to be.
 
 ## Supported versions
 
-Only the latest commit on `main` gets fixes. There are no releases yet.
+Only the latest release and `main` get fixes. While tether is at 0.x, a fix ships in a new release, not in
+older ones.
 
 ## What tether trusts
 

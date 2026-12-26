@@ -6,6 +6,8 @@ change between minor versions.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-26
+
 ### Added
 
 - `tether report`: coverage, violations, gaps, ratchets and reviews on one page, in Markdown or JSON.

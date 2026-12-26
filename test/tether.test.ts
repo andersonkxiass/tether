@@ -547,6 +547,11 @@ describe("ratchet verifiers", () => {
   });
 });
 
+test("--version matches package.json", () => {
+  const { version } = JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8"));
+  assert.equal(spawnSync(process.execPath, [cli, "--version"], { encoding: "utf8" }).stdout.trim(), version);
+});
+
 describe("--rule and schemaVersion", () => {
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: example, encoding: "utf8" });
 

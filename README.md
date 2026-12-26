@@ -1,7 +1,7 @@
 # tether
 
 > **Preview.** Early and changing: the config, rule format and CLI may break between 0.x versions.
-> Not on npm yet; run it from a clone (Node 22.18+). Feedback and issues are welcome.
+> Not on npm yet; run it from a clone of a [release](https://github.com/andersonkxiass/tether/releases) (Node 22.18+). Feedback and issues are welcome.
 
 Ties the rules written in a context repo to deterministic verifiers, and measures what those
 verifiers actually catch.
