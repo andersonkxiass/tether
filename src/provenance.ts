@@ -15,7 +15,7 @@ export interface Provenance {
 
 /** Which revision of the context and of each repo a run looked at. */
 export async function provenance(config: Config, repos: string[]): Promise<Provenance> {
-  const result: Provenance = { context: await revision(config.root, config), repos: {} };
+  const result: Provenance = { context: config.revision ?? (await revision(config.root, config)), repos: {} };
   for (const repo of repos) {
     const path = config.repos.get(repo);
     if (path) result.repos[repo] = await revision(path, config);
@@ -38,6 +38,5 @@ export function describe(revision: Revision): string {
 /** A trailer for the code repo's PR or commit, naming the context the change was checked against. */
 export function contextTrailer(config: Config, context: Revision): string | null {
   if (!context.commit || context.dirty) return null;
-  const name = config.root.split("/").filter(Boolean).pop() ?? "context";
-  return `Context-Ref: ${name}@${context.commit.slice(0, 12)}`;
+  return `Context-Ref: ${config.name}@${context.commit.slice(0, 12)}`;
 }

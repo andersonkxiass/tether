@@ -30,6 +30,7 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
 | `tether report` | How consistent is the code with the rules? One page, for people | registry errors |
+| `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
 | `tether rules` | Rules with their verifiers and resolved repo paths, for tools built on tether | never |
 
@@ -38,7 +39,7 @@ Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier c
 
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
 for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
-`--base <ref>` (check), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
+`--base <ref>` (check, guard), `--context-ref <ref>` (check), `--strict` (lint, gaps), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
 candidate patch without adding it to the rule), `--out <file>` (index, report),
 `--format md|json` (report), `--json`.
 
@@ -86,6 +87,50 @@ stop the agent on every turn:
 ```sh
 tether check --changed >&2; [ $? -ne 1 ] || exit 2
 ```
+
+## Protecting the judge
+
+Whoever can edit the context repo can make `tether check` pass by weakening a rule instead of fixing
+the code. Three things make that visible or impossible:
+
+**Report it.** On a pull request to the context repo, `tether guard` compares the context with where
+the branch started and exits 1 when protection may have been lost:
+
+```sh
+tether guard --base origin/main     # needs the full history in CI (fetch-depth: 0)
+```
+
+It reports a rule that was removed, deactivated or narrowed; a changed verifier definition; a fixture
+or mutant removed or edited; a ratchet baseline that went up; and a change to any file the verifier
+is made of. It finds those by following the paths written in the command and in the files it names,
+such as `verifiers/x.mjs` and the `../models/y.json` it reads. A path that is built at run time is
+not found, so list those files, and the workflow that runs tether, in the config:
+
+```yaml
+protect: ["models/**", ".github/**"]
+```
+
+`guard` cannot tell a stricter verifier from a looser one, so it reports every edit. Make it a check
+that a person can override, not one that an agent can. New files outside existing fixtures are not
+reported.
+
+**Judge with rules the change cannot edit.** When the rules live in the repo they judge, a pull
+request brings its own rules. Read them from the base branch instead:
+
+```sh
+tether check --context-ref origin/main
+```
+
+Config, rules, verifiers and baselines come from that commit; the code is the checkout as it is.
+Only committed files are there, so a context verifier that needs installed packages reports an error
+instead of a verdict. A verifier with `cwd: target` still runs scripts from the code being judged.
+
+**Require a person.** [examples/context-payments/.github/CODEOWNERS](examples/context-payments/.github/CODEOWNERS)
+covers rules, verifiers, fixtures, mutants, models, baselines and workflows. It only counts when the
+branch rules require a review from code owners.
+
+`--strict` closes one more door: `lint --strict` and `gaps --strict` fail on an active rule with no
+violating fixture or mutant, instead of only warning.
 
 ## Getting started
 
@@ -211,6 +256,7 @@ index:
 review:
   warnDays: 30                # warn this many days before review_by
 timeoutSeconds: 300           # per verifier run
+protect: [".github/**"]       # optional: more files `guard` watches
 team: TEAM.md                 # optional: who rules can name as owner
 ```
 
@@ -275,7 +321,7 @@ npm run build       # dist/, for the tether bin
 ## Security
 
 Command verifiers run shell commands from rule files. Treat the rule, verifier and fixture
-folders like CI configuration: protect them with CODEOWNERS and review changes to them.
+folders like CI configuration: see [Protecting the judge](#protecting-the-judge).
 
 ## Roadmap
 

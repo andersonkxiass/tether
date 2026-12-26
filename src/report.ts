@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import { check, type CheckItem } from "./check.ts";
 import type { Config } from "./config.ts";
 import { coverage, percent, type CoverageRow } from "./coverage.ts";
@@ -45,7 +44,7 @@ export async function report(config: Config, registry: Registry, today: Date = n
     .filter((review) => review.days <= config.warnDays)
     .sort((a, b) => a.days - b.days || a.rule.localeCompare(b.rule));
   return {
-    context: basename(config.root),
+    context: config.name,
     date: today.toISOString().slice(0, 10),
     provenance: await provenance(config, [...new Set(checked.map((item) => item.repo))]),
     coverage: coverage(rules, judged),

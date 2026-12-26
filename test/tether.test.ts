@@ -553,7 +553,7 @@ describe("--rule and schemaVersion", () => {
   });
 
   test("every --json output carries schemaVersion 1", () => {
-    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "report", "index", "rules"]) {
+    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "report", "guard", "index", "rules"]) {
       assert.equal(JSON.parse(run(command, "--json").stdout).schemaVersion, 1, command);
     }
   });

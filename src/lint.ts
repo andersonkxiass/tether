@@ -7,8 +7,8 @@ import { readBaseline } from "./verifiers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Static checks on the rule registry. Runs no verifier. */
-export function lint(config: Config, registry: Registry, today: Date = new Date()): Issue[] {
+/** Static checks on the rule registry. Runs no verifier. `strict` makes a rule nothing proves an error. */
+export function lint(config: Config, registry: Registry, today: Date = new Date(), strict = false): Issue[] {
   const issues: Issue[] = [...registry.issues];
   const firstFileById = new Map<string, string>();
   const team = loadTeam(config);
@@ -70,7 +70,7 @@ export function lint(config: Config, registry: Registry, today: Date = new Date(
     if (rule.status !== "active") continue;
 
     if (verifier.kind !== "manual" && !isProvable(rule)) {
-      report("warning", "no violating fixture or mutant: nothing shows this verifier can catch a violation");
+      report(strict ? "error" : "warning", "no violating fixture or mutant: nothing shows this verifier can catch a violation");
     }
 
     if (rule.review_by) {

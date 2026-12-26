@@ -9,6 +9,8 @@ import { ConfigError, loadConfig, type Config } from "./config.ts";
 import { coverage, percent } from "./coverage.ts";
 import { gaps, type GapItem } from "./gaps.ts";
 import { init, InitError } from "./init.ts";
+import { guard, type Loss } from "./guard.ts";
+import { snapshot } from "./snapshot.ts";
 import { lint } from "./lint.ts";
 import { ratchet, type RatchetItem } from "./ratchet.ts";
 import { renderReport, report } from "./report.ts";
@@ -38,6 +40,7 @@ Commands:
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
   report      One page for people: coverage, violations, gaps, ratchets, overdue reviews
+  guard       List what made the context weaker than at --base: rules, verifiers, fixtures, baselines
   index       Print the compact rules index for agents, within a token budget
   rules       List the rules with their verifiers, and where each repo is (for tools: --json)
 
@@ -51,6 +54,9 @@ Options:
   --write                 ratchet: write the lowered baselines
   --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
   --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
+                          guard: compare with where the branch left this ref (default HEAD)
+  --context-ref <ref>     check: judge with the context repo's rules at this git ref
+  --strict                lint, gaps: a rule with no violating fixture or mutant fails
   --out <file>            index, report: write to a file instead of stdout
   --format <md|json>      report: Markdown (default) or JSON (same as --json)
   --json                  Machine-readable output
@@ -74,6 +80,8 @@ async function main(argv: string[]): Promise<number> {
         write: { type: "boolean", default: false },
         mutant: { type: "string" },
         base: { type: "string" },
+        "context-ref": { type: "string" },
+        strict: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
@@ -109,9 +117,25 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+  // Ignoring these would look like protection that is not there.
+  if (values["context-ref"] !== undefined && command !== "check") {
+    console.error("tether: --context-ref only works with check");
+    return EXIT.usage;
+  }
+  if (values.strict && command !== "lint" && command !== "gaps") {
+    console.error("tether: --strict only works with lint and gaps");
+    return EXIT.usage;
+  }
+
+  const configOptions = { cwd: process.cwd(), configPath: values.config, repoPaths: values["repo-path"] };
   let config: Config;
   try {
-    config = loadConfig({ cwd: process.cwd(), configPath: values.config, repoPaths: values["repo-path"] });
+    config = loadConfig(configOptions);
+    if (values["context-ref"] !== undefined) {
+      const at = await snapshot(config, values["context-ref"], configOptions);
+      cleanups.push(at.dispose);
+      config = at.config;
+    }
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`tether: ${error.message}`);
@@ -139,7 +163,7 @@ async function main(argv: string[]): Promise<number> {
 
   switch (command) {
     case "lint": {
-      const issues = lint(config, registry);
+      const issues = lint(config, registry, new Date(), values.strict);
       out({ rules: registry.rules.length, issues }, () => renderIssues(registry.rules.length, issues));
       return issues.some((i) => i.severity === "error") ? EXIT.findings : EXIT.ok;
     }
@@ -197,9 +221,23 @@ async function main(argv: string[]): Promise<number> {
       const repoNames = [...new Set(items.flatMap((i) => i.cases.map((c) => c.repo)).filter((r): r is string => Boolean(r)))];
       const prov = await provenance(config, repoNames);
       out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderGaps(items)}`);
-      if (items.some((i) => i.verdict === "gap" || i.verdict === "false-positive")) return EXIT.findings;
+      if (items.some((i) => i.verdict === "gap" || i.verdict === "false-positive" || (values.strict && i.verdict === "untested"))) return EXIT.findings;
       if (items.some((i) => i.verdict === "error" || i.verdict === "unavailable")) return EXIT.verifier;
       return EXIT.ok;
+    }
+    case "guard": {
+      let base;
+      try {
+        base = await snapshot(config, values.base ?? "HEAD", configOptions, true);
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        console.error(`tether: ${error.message}`);
+        return EXIT.usage;
+      }
+      cleanups.push(base.dispose);
+      const losses = guard({ config: base.config, registry: await loadRegistry(base.config) }, { config, registry });
+      out({ base: base.commit, losses }, () => renderGuard(losses, base.commit));
+      return losses.length > 0 ? EXIT.findings : EXIT.ok;
     }
     case "ratchet": {
       const items = await ratchet(config, selected, { write: values.write });
@@ -249,6 +287,13 @@ const MARK: Record<string, string> = {
   manual: "hand",
   skipped: "skip",
 };
+
+function renderGuard(losses: Loss[], base: string): string {
+  const since = `compared with ${base.slice(0, 12)}`;
+  if (losses.length === 0) return `no protection lost, ${since}`;
+  const lines = losses.map((l) => `${l.kind.padEnd(9)} ${l.rule ?? "(context)"}: ${l.message}`);
+  return `${lines.join("\n")}\n\n${losses.length} change(s) may weaken the rules, ${since}: a person should approve them`;
+}
 
 function renderRatchet(items: RatchetItem[], write: boolean): string {
   if (items.length === 0) return "no active ratchet rules";
@@ -318,7 +363,10 @@ function indent(text: string, by = 7): string {
     .join("\n");
 }
 
-main(process.argv.slice(2)).then(
+/** Scratch folders to remove when the command ends. */
+const cleanups: Array<() => void> = [];
+
+main(process.argv.slice(2)).finally(() => cleanups.forEach((clean) => clean())).then(
   // exitCode, not exit(): exit() can cut off output still buffered for a pipe.
   (code) => {
     process.exitCode = code;

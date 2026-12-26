@@ -1,0 +1,13 @@
+# Who must approve a change to the judge. Replace the teams with yours.
+# This does nothing until the branch rules of the repo require a review from code owners.
+# The last matching line wins.
+
+/tether.config.yaml   @your-org/context-maintainers
+/rules/               @your-org/context-maintainers
+/verifiers/           @your-org/context-maintainers
+/fixtures/            @your-org/context-maintainers
+/mutants/             @your-org/context-maintainers
+/models/              @your-org/context-maintainers
+
+# The files that run tether, and this one.
+/.github/             @your-org/context-maintainers

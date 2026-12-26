@@ -136,6 +136,8 @@ export const configSchema = z
       .object({ warnDays: z.number().int().nonnegative().default(14) })
       .strict()
       .default({ warnDays: 14 }),
+    /** Globs of files, besides the ones rules name, whose change `guard` reports. */
+    protect: pathList.default([]),
     /** Per-verifier-run timeout. */
     timeoutSeconds: z.number().int().positive().default(300),
     /** Markdown file, relative to the config, whose frontmatter lists the people rules can name as owner. */

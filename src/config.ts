@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { configSchema, formatZodIssues } from "./schema.ts";
 
@@ -8,12 +8,18 @@ export const CONFIG_FILE = "tether.config.yaml";
 export interface Config {
   /** Directory holding the config file: the context repo root. */
   root: string;
+  /** The context repo's folder name, for reports. */
+  name: string;
+  /** Set when the context was read from a git ref instead of the working tree. */
+  revision?: { commit: string; dirty: boolean };
   file: string;
   ruleGlobs: string[];
   /** Repo name -> absolute path. */
   repos: Map<string, string>;
   /** Repo name -> command run in a scratch clone before mutants (see schema). */
   cloneSetup: Map<string, string>;
+  /** Globs of extra files `guard` watches, relative to the root. */
+  protect: string[];
   budgetTokens: number;
   warnDays: number;
   timeoutMs: number;
@@ -39,6 +45,8 @@ export interface LoadConfigOptions {
   configPath?: string;
   /** `name=path` overrides, paths relative to cwd. Used in CI where repos are checked out elsewhere. */
   repoPaths?: string[];
+  /** Folder the config's relative repo paths start from. Default: the config's own folder. */
+  reposFrom?: string;
 }
 
 export function loadConfig(options: LoadConfigOptions): Config {
@@ -62,7 +70,7 @@ export function loadConfig(options: LoadConfigOptions): Config {
   const cloneSetup = new Map<string, string>();
   for (const [name, entry] of Object.entries(result.data.repos)) {
     const path = typeof entry === "string" ? entry : entry.path;
-    repos.set(name, isAbsolute(path) ? path : resolve(root, path));
+    repos.set(name, isAbsolute(path) ? path : resolve(options.reposFrom ?? root, path));
     if (typeof entry !== "string" && entry.clone_setup) cloneSetup.set(name, entry.clone_setup);
   }
   for (const override of options.repoPaths ?? []) {
@@ -73,10 +81,12 @@ export function loadConfig(options: LoadConfigOptions): Config {
 
   return {
     root,
+    name: basename(root),
     file,
     ruleGlobs: result.data.rules,
     repos,
     cloneSetup,
+    protect: result.data.protect,
     budgetTokens: result.data.index.budgetTokens,
     warnDays: result.data.review.warnDays,
     timeoutMs: result.data.timeoutSeconds * 1000,
