@@ -31,6 +31,19 @@ fixing the code. Today tether leaves this to review (see [Security](README.md#se
   trailer.
 - **Sample the trailers.** List a random sample of `Docs-Unchanged` commits for a person to check.
   Many false reasons mean the trailer is being pasted by habit, or the map is too wide.
+- **Code areas no rule covers.** List the code that no rule watches; once the map above exists, also
+  the code with no document and the documents with no code.
+- **Token estimate for a change.** Estimate what a change makes an agent load: the rules it touches
+  and, with the map, the documents. tether cannot measure a live session; the agent's host does that.
+
+## Next: easier to adopt
+
+- **Rules about the context repo itself.** A context repo can already be its own target
+  (`repos: { context: . }`). Worked examples: no tracker status copied next to ticket keys, shipped
+  plans archived and listed in the decisions log, no file missing from its index.
+- **Monorepo example.** A `clone_setup` that keeps workspace packages inside the mutant clone.
+- **Changes over time.** Compare two `tether report --format json` files: violations added and fixed,
+  baselines lowered. CI keeps the files; tether stores nothing.
 
 ## Later
 
@@ -39,7 +52,14 @@ fixing the code. Today tether leaves this to review (see [Security](README.md#se
 - **More verifier kinds**: ast-grep, Conftest, ArchUnit, test runners with a rule filter.
 - **Drift proposals**, outside the core: when a verifier fails, an agent drafts the matching rule
   or code change for a person to review.
-- **Windows support.** Verifiers currently need a POSIX shell.
+- **Draft rules from existing checks.** `init` reads package scripts and CI steps and writes `draft`
+  rules for a person to complete.
+- **Suggested code-to-document map.** Specs and code live in different repos and share no commits, so
+  candidates have to come from ticket keys or pull requests. A person reviews them.
+- **Why a rule exists.** Record the model version that made a rule necessary, so old rules can be
+  tried again without it.
+- **HTML report.**
+- **Windows support.** Verifiers currently need a POSIX shell. First step: test and document WSL.
 
 ## Not planned
 
