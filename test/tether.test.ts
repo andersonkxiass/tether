@@ -395,6 +395,24 @@ describe("vacuous passes", () => {
 });
 
 describe("check --changed", () => {
+  test("a repo that is a folder of a larger git repo: its changes are seen", () => {
+    const root = contextRepo({
+      "ctx/tether.config.yaml": "repos: { app: ../app }\n",
+      "ctx/rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: "! grep -rq BAD {target}", paths: src }`),
+      "app/src/ação.txt": "ok\n",
+      "app/other.txt": "ok\n",
+    });
+    const git = (...args: string[]) => assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root }).status, 0);
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "i");
+    const status = () => spawnSync(process.execPath, [cli, "check", "--changed", "--json"], { cwd: join(root, "ctx"), encoding: "utf8" });
+    writeFileSync(join(root, "app/other.txt"), "x\n");
+    assert.equal(JSON.parse(status().stdout).items[0].outcome, "skipped");
+    writeFileSync(join(root, "app/src/ação.txt"), "BAD\n");
+    assert.equal(JSON.parse(status().stdout).items[0].outcome, "violation");
+  });
+
   test("globs: ** crosses folders, * does not", async () => {
     const { globToRegExp } = await import("../src/changed.ts");
     assert.ok(globToRegExp("docs/**").test("docs/plans/a.md"));

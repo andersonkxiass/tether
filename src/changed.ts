@@ -2,18 +2,18 @@ import type { Config } from "./config.ts";
 import type { Rule } from "./registry.ts";
 import { exec } from "./verifiers.ts";
 
-/** Files changed in a repo relative to `base` (working tree, staged or not) plus untracked files. */
 /**
  * Files changed in a repo since `base`, or null when the repo is not a git work tree (a plain
- * folder has no history, so every rule on it runs).
+ * folder has no history, so every rule on it runs). Paths are relative to `repoPath`, also when it is
+ * a folder inside a larger git repo.
  */
 export async function changedFiles(repoPath: string, base: string, config: Config): Promise<string[] | null> {
   const inside = await exec("git rev-parse --is-inside-work-tree", null, repoPath, config.timeoutMs);
   if (inside.code !== 0 || inside.output.trim() !== "true") return null;
   const quoted = `'${base.replaceAll("'", `'\\''`)}'`;
-  const diff = await exec(`git diff --name-only ${quoted} --`, null, repoPath, config.timeoutMs);
+  const diff = await exec(`git -c core.quotePath=false diff --name-only --relative ${quoted} --`, null, repoPath, config.timeoutMs);
   if (diff.code !== 0) throw new Error(`git diff against ${base} failed in ${repoPath}: ${diff.output.trim()}`);
-  const untracked = await exec("git ls-files --others --exclude-standard", null, repoPath, config.timeoutMs);
+  const untracked = await exec("git -c core.quotePath=false ls-files --others --exclude-standard", null, repoPath, config.timeoutMs);
   if (untracked.code !== 0) throw new Error(`git ls-files failed in ${repoPath}: ${untracked.output.trim()}`);
   return [...new Set(`${diff.output}\n${untracked.output}`.split("\n").filter(Boolean))].sort();
 }
