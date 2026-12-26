@@ -35,6 +35,10 @@ change between minor versions.
 - `check --changed` skipped rules, and exited 0 on broken code, when a repo was a folder inside a larger
   git repo or a changed file had a non-ASCII name. **If you use it in a hook or CI, update and run a full
   `tether check` once.**
+- A `{repo:<name>}` path with spaces or shell characters is passed as one literal path. Before, the shell
+  split it or ran parts of it.
+- `{root}` and `{target}` in a verifier's `env` no longer carry literal quote marks. If a verifier strips
+  them, it can stop.
 - `check --changed` runs every rule on a repo that is a plain folder, not a git work tree.
 
 ## 0.1.0 - 2026-12-23

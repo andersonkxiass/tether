@@ -218,11 +218,12 @@ Why the rule exists, for people. Keep it short: the verifier carries the detail.
 Verifier kinds:
 
 - `command`: a shell command. Placeholders: `{target}` the quoted target paths, `{root}` the
-  context root, `{repo:<name>}` a configured repo's path. Contract: exit `0` pass, `1` violation,
+  context root, `{repo:<name>}` a configured repo's path, safe with or without quotes around it.
+  Contract: exit `0` pass, `1` violation,
   anything else error. Options:
   - `cwd: target` runs it in the root being checked (repo checkout or fixture) instead of the
     context root; use it to wrap a repo's own scripts. `{target}` is then optional.
-  - `env`: extra environment variables, with the same placeholders.
+  - `env`: extra environment variables, with the same placeholders as plain paths (no shell quotes).
   - `vacuous_if`: a regex on the output of a passing run that means "nothing was checked" (for
     example a migration lint with no new migrations). The outcome is **vacuous**: not a failure,
     but not shown as enforcement either, and a mutant that only gets a vacuous run is a gap.

@@ -85,7 +85,7 @@ async function prepare(verifier: Runnable, targets: string[], config: Config, ch
   try {
     expand = expander(targets, config);
     if ("env" in verifier && verifier.env) {
-      env = { ...process.env, ...Object.fromEntries(Object.entries(verifier.env).map(([k, v]) => [k, expand(v)])) };
+      env = { ...process.env, ...Object.fromEntries(Object.entries(verifier.env).map(([k, v]) => [k, expander(targets, config, true)(v)])) };
     }
   } catch (error) {
     return { outcome: "error", detail: (error as Error).message };
@@ -162,17 +162,60 @@ export function compareCounts(now: Counts, baseline: Counts): { grew: Array<[str
   return { grew, tighter };
 }
 
-/** Replaces {target}, {root} and {repo:<name>}. Throws on a repo name the config does not know. */
-function expander(targets: string[], config: Config): (text: string) => string {
+/**
+ * Replaces {target}, {root} and {repo:<name>} in a shell command, or with `raw` in text no shell
+ * parses, such as env values. Throws on a repo name the config does not know.
+ */
+function expander(targets: string[], config: Config, raw = false): (text: string) => string {
   return (text) =>
-    text
-      .replaceAll("{target}", targets.map(shellQuote).join(" "))
-      .replaceAll("{root}", shellQuote(config.root))
-      .replace(/\{repo:([^}]+)\}/g, (_, name: string) => {
-        const path = config.repos.get(name);
-        if (!path) throw new Error(`{repo:${name}}: repo "${name}" is not configured`);
-        return path;
-      });
+    text.replace(/\{target\}|\{root\}|\{repo:([^}]+)\}/g, (placeholder, name: string | undefined, offset: number) => {
+      if (placeholder === "{target}") return raw ? targets.join(" ") : targets.map(shellQuote).join(" ");
+      if (placeholder === "{root}") return raw ? config.root : shellQuote(config.root);
+      const path = config.repos.get(name!);
+      if (!path) throw new Error(`{repo:${name}}: repo "${name}" is not configured`);
+      return raw ? path : quoteFor(path, quotingAt(text, offset));
+    });
+}
+
+type Quoting = "none" | "single" | "double";
+
+/**
+ * Makes a path literal where a command puts it. A plain path is left alone, and quotes the rule already
+ * wrote around the placeholder are kept, so `{repo:x}/f`, `"{repo:x}/f"` and `'{repo:x}/f'` all work.
+ */
+function quoteFor(path: string, quoting: Quoting): string {
+  if (/^[\w./:@%+,-]+$/.test(path)) return path;
+  if (quoting === "single") return path.replaceAll("'", `'\\''`);
+  if (quoting === "double") return path.replace(/[\\"$`]/g, "\\$&");
+  return shellQuote(path);
+}
+
+/** The shell quoting in effect at a position of a command. `$(...)` and backticks start afresh inside quotes. */
+export function quotingAt(command: string, position: number): Quoting {
+  const open: Array<'"' | "(" | "`"> = [];
+  for (let i = 0; i < position; i++) {
+    const c = command[i]!;
+    const inside = open.at(-1);
+    if (c === "\\") i++;
+    else if (c === "`") inside === "`" ? open.pop() : open.push("`");
+    else if (c === "$" && command[i + 1] === "(") {
+      open.push("(");
+      i++;
+    } else if (c === '"') inside === '"' ? open.pop() : open.push('"');
+    else if (inside === '"') continue;
+    else if (c === "(") open.push("(");
+    else if (c === ")" && inside === "(") open.pop();
+    else if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end === -1 || end >= position) return "single";
+      i = end;
+    } else if (c === "#" && (i === 0 || /[\s;&|(]/.test(command[i - 1]!))) {
+      const end = command.indexOf("\n", i);
+      if (end === -1 || end >= position) return "none";
+      i = end;
+    }
+  }
+  return open.at(-1) === '"' ? "double" : "none";
 }
 
 function fromExit(result: ExecResult): RunResult {
