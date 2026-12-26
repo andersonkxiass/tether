@@ -7,7 +7,8 @@ import { runVerifier, type Outcome } from "./verifiers.ts";
 
 /**
  * caught: every violating fixture and mutant was flagged, and every conforming case passed.
- * gap: a violating fixture or mutant passed: the verifier misses a violation it claims to cover.
+ * gap: a violating fixture or mutant passed, or was flagged without the text the rule expects: the
+ * verifier misses a violation it claims to cover.
  * false-positive: a conforming fixture was flagged.
  * untested: no violating fixture or mutant, so nothing shows the verifier works.
  * manual / unavailable / error: the verifier could not be judged.
@@ -26,6 +27,9 @@ export interface GapCase {
   source: string;
   repo?: string;
   outcome: Outcome;
+  /** Text the output had to contain (the rule's `expect`), when the case has one. */
+  signal?: string;
+  /** The outcome is the expected one and, with a `signal`, the output contains it. */
   ok: boolean;
   detail: string;
 }
@@ -66,8 +70,7 @@ async function fixtureCases(config: Config, rule: Rule): Promise<GapCase[]> {
   const cases: GapCase[] = [];
   for (const step of plan) {
     const fixtureRoot = resolve(config.root, step.source);
-    const result = await runVerifier(rule.verifier, targetsIn(fixtureRoot, rule), config, fixtureRoot);
-    cases.push({ kind: "fixture", ...step, ...result, ok: accepts(step.expect, result.outcome) });
+    cases.push({ kind: "fixture", ...step, ...(await judge(config, rule, fixtureRoot, step.expect, step.source)) });
   }
   return cases;
 }
@@ -86,10 +89,9 @@ async function mutantCases(config: Config, rule: Rule, pool: ClonePool): Promise
         cases.push({ kind, expect, source, repo, outcome: "error", ok: false, detail: (error as Error).message });
         return false;
       }
-      const result = await runVerifier(rule.verifier, targetsIn(dir, rule), config, dir);
-      const ok = accepts(expect, result.outcome);
-      cases.push({ kind, expect, source, repo, ...result, ok });
-      return ok;
+      const result = await judge(config, rule, dir, expect, source);
+      cases.push({ kind, expect, source, repo, ...result });
+      return result.ok;
     };
     // A clone that fails before any mutant means the setup (or HEAD itself) is broken: judging
     // mutants on it would report noise, so they are skipped.
@@ -97,6 +99,15 @@ async function mutantCases(config: Config, rule: Rule, pool: ClonePool): Promise
     for (const patch of patches) await run("mutant", patch, () => pool.mutate(repo, resolve(config.root, patch)));
   }
   return cases;
+}
+
+/** Runs the verifier on one case. A violation without the text the rule expects is not a catch. */
+async function judge(config: Config, rule: Rule, root: string, expect: GapCase["expect"], source: string): Promise<Pick<GapCase, "outcome" | "detail" | "signal" | "ok">> {
+  let output = "";
+  const result = await runVerifier(rule.verifier, targetsIn(root, rule), config, root, (text) => (output = text));
+  const signal = expect === "violation" ? rule.expect?.[source] : undefined;
+  const ok = accepts(expect, result.outcome) && (signal === undefined || output.includes(signal));
+  return { ...result, ...(signal === undefined ? {} : { signal }), ok };
 }
 
 /** A vacuous run is fine where a pass is expected, and a gap where a violation is. */

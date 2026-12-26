@@ -411,7 +411,7 @@ function renderGaps(items: GapItem[]): string {
   for (const item of items) {
     lines.push(`${MARK[item.verdict]} ${item.rule} ${item.title}`);
     for (const c of item.cases) {
-      const note = c.ok ? "" : `  <- expected ${c.expect}`;
+      const note = c.ok ? "" : c.outcome === "violation" && c.signal ? `  <- without the expected text: ${JSON.stringify(c.signal)}` : `  <- expected ${c.expect}`;
       const label = c.kind === "baseline" ? `clean clone of ${c.repo}` : c.kind === "mutant" ? `mutant ${c.source} [${c.repo}]` : c.source;
       lines.push(`       ${c.ok ? "✓" : "✗"} ${label}: ${c.outcome}${note}`);
       if (!c.ok && c.detail) lines.push(indent(c.detail, 9));

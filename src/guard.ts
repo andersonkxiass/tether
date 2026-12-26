@@ -7,7 +7,7 @@ import type { Registry, Rule } from "./registry.ts";
 import type { Verifier } from "./schema.ts";
 import { compareCounts, readBaseline } from "./verifiers.ts";
 
-export type LossKind = "rule" | "scope" | "verifier" | "watch" | "review" | "fixture" | "mutant" | "baseline" | "config" | "file";
+export type LossKind = "rule" | "scope" | "verifier" | "watch" | "review" | "fixture" | "mutant" | "expect" | "baseline" | "config" | "file";
 
 /** Something that protected the code in the base context and is gone, changed or looser now. */
 export interface Loss {
@@ -71,6 +71,10 @@ export function guard(base: Side, now: Side): Loss[] {
           if (!known.has(shown)) lose("fixture", `file added to the ${kind} fixture: ${shown}`);
         }
       }
+    }
+    for (const [source, text] of Object.entries(old.expect ?? {})) {
+      const listed = rule.fixtures?.violating?.includes(source) || rule.mutants?.includes(source);
+      if (listed && rule.expect?.[source] !== text) lose("expect", `the output expected for ${source} changed`);
     }
     for (const patch of old.mutants ?? []) {
       if (rule.mutants?.includes(patch)) depend(filesIn(resolve(base.config.root, patch)), old.id);

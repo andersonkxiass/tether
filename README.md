@@ -103,7 +103,7 @@ tether guard --base origin/main     # needs the full history in CI (fetch-depth:
 ```
 
 It reports a rule that was removed, deactivated or narrowed; a changed verifier definition; a fixture
-or mutant removed or edited; a ratchet baseline that went up; and a change to any file the verifier
+or mutant removed or edited; an `expect` dropped or changed; a ratchet baseline that went up; and a change to any file the verifier
 is made of. It finds those by following the paths written in the command and in the files it names,
 such as `verifiers/x.mjs` and the `../models/y.json` it reads. A path that is built at run time is
 not found, so list those files, and the workflow that runs tether, in the config:
@@ -265,6 +265,17 @@ mirror the repo layout.
   **clean clone passes** (otherwise its mutants are not judged: the setup or HEAD is broken), then
   applies each patch to a reset clone and expects a violation. Clones are deleted at the end;
   the original repo is only read.
+
+By default any violation counts as a catch, even one with another cause: a mutant that breaks the
+import a verifier needs may be flagged without the rule being checked. `expect` names text the output
+must contain for a violating fixture or a mutant. Flagged without it, the case is a gap:
+
+```yaml
+expect:
+  fixtures/pay-003/violating-card-boundary: "card 9999: expected 399, got 299"
+```
+
+Pick text that names the problem, not a path that changes between machines.
 
 `clone_setup` is set per repo in the config, typically to link installed dependencies:
 

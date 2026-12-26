@@ -12,6 +12,8 @@ verifier:
 fixtures:
   violating: fixtures/pay-001/violating
   conforming: fixtures/pay-001/conforming
+expect:
+  fixtures/pay-001/violating: "handler without audit(): payout.ts"
 ---
 Finance reconciles from the audit log. A handler that moves money without `audit()` creates a
 gap that only shows up at month end.

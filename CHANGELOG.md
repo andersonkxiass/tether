@@ -16,6 +16,7 @@ change between minor versions.
 - `tether map`: which documents describe which code (`covers` in their frontmatter, `docs` in the
   config), and the code nothing covers. `--suggest` proposes links from shared ticket keys.
 - `tether budget`: estimates the context tokens a change makes an agent load (`load` in the config).
+- `expect` in a rule: text the verifier must print for a violating fixture or mutant to count as caught.
 - `ratchet` verifiers, and `tether ratchet` to lower their baselines.
 - `tether rules`, `--rule`, `gaps --mutant`, and `schemaVersion` in every `--json` output.
 - A team file: `owner` must name a person or role from it, and `rules --json` resolves them.

@@ -101,6 +101,11 @@ export const ruleSchema = z
      */
     mutants: pathList.optional(),
     /**
+     * Violating fixture or mutant (as listed above) -> text the verifier must print when it flags it, so
+     * that failing for another reason does not count as a catch.
+     */
+    expect: z.record(z.string(), z.string().min(1)).optional(),
+    /**
      * Globs (relative to each repo root) whose change makes this rule worth running, for
      * `check --changed`. Default: the verifier's `paths`; with neither, any change runs it.
      */

@@ -37,8 +37,9 @@ interface Prepared {
  * Runs one verifier against absolute target paths.
  * `checkedRoot` is the root being checked: a repo checkout in `check`, a fixture in `gaps`.
  * Exit-code contract for command verifiers: 0 = pass, 1 = violation, anything else = error.
+ * `onOutput` gets everything the verifier printed; `detail` may drop the middle.
  */
-export async function runVerifier(verifier: Verifier, targets: string[], config: Config, checkedRoot: string): Promise<RunResult> {
+export async function runVerifier(verifier: Verifier, targets: string[], config: Config, checkedRoot: string, onOutput?: (text: string) => void): Promise<RunResult> {
   if (verifier.kind === "manual") return { outcome: "manual", detail: verifier.how ?? "" };
   const prepared = await prepare(verifier, targets, config, checkedRoot);
   if ("outcome" in prepared) return prepared;
@@ -46,7 +47,9 @@ export async function runVerifier(verifier: Verifier, targets: string[], config:
 
   switch (verifier.kind) {
     case "command": {
-      const result = fromExit(await exec(expand(verifier.run), null, cwd, config.timeoutMs, env));
+      const ran = await exec(expand(verifier.run), null, cwd, config.timeoutMs, env);
+      onOutput?.(ran.everything);
+      const result = fromExit(ran);
       if (result.outcome === "pass" && verifier.vacuous_if && new RegExp(verifier.vacuous_if).test(result.detail)) {
         return { outcome: "vacuous", detail: result.detail };
       }
@@ -66,12 +69,14 @@ export async function runVerifier(verifier: Verifier, targets: string[], config:
       const total = Object.values(measured.counts).reduce((a, b) => a + b, 0);
       lines.push(`${Object.keys(measured.counts).length} key(s), total ${total}; ${grew.length} above the baseline`);
       if (tighter.length > 0) lines.push(`${tighter.length} key(s) below the baseline: tether ratchet --write tightens it`);
+      onOutput?.(lines.join("\n"));
       return { outcome: grew.length > 0 ? "violation" : "pass", detail: lines.join("\n") };
     }
     case "semgrep": {
       const args = ["scan", "--config", resolve(config.root, verifier.config), "--error", "--quiet", "--metrics=off", ...targets];
       const result = await exec("semgrep", args, cwd, config.timeoutMs, env);
       if (result.missing) return { outcome: "unavailable", detail: "semgrep is not installed (https://semgrep.dev/docs/getting-started/)" };
+      onOutput?.(result.everything);
       return fromExit(result);
     }
   }
@@ -230,6 +235,8 @@ export interface ExecResult {
   code: number | null;
   /** stdout and stderr interleaved, middle dropped when long: for reports. */
   output: string;
+  /** stdout and stderr interleaved, whole. */
+  everything: string;
   /** stdout alone, for machine-readable output. */
   stdout: string;
   missing: boolean;
@@ -247,8 +254,10 @@ export function exec(command: string, args: string[] | null, cwd: string, timeou
     let tail = "";
     let dropped = false;
     const stdout: Buffer[] = [];
+    const all: Buffer[] = [];
     let timedOut = false;
     const append = (chunk: Buffer) => {
+      all.push(chunk);
       const text = chunk.toString("utf8");
       const room = MAX_DETAIL * 4 - head.length;
       head += text.slice(0, room);
@@ -269,12 +278,12 @@ export function exec(command: string, args: string[] | null, cwd: string, timeou
     }, timeoutMs);
     child.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      done({ code: null, output: error.message, stdout: "", missing: error.code === "ENOENT", timedOut });
+      done({ code: null, output: error.message, everything: error.message, stdout: "", missing: error.code === "ENOENT", timedOut });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
       const output = dropped ? `${head}${TRUNCATED}${tail}` : head + tail;
-      done({ code, output, stdout: Buffer.concat(stdout).toString("utf8"), missing: false, timedOut });
+      done({ code, output, everything: Buffer.concat(all).toString("utf8"), stdout: Buffer.concat(stdout).toString("utf8"), missing: false, timedOut });
     });
   });
 }

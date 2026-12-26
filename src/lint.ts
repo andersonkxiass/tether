@@ -67,6 +67,12 @@ export function lint(config: Config, registry: Registry, today: Date = new Date(
       if (!existsSync(resolve(config.root, patch))) report("error", `mutant not found: ${patch}`);
     }
 
+    for (const source of Object.keys(rule.expect ?? {})) {
+      if (![...(rule.fixtures?.violating ?? []), ...(rule.mutants ?? [])].includes(source)) {
+        report("error", `expect names ${source}, which is not a violating fixture or mutant of this rule`);
+      }
+    }
+
     if (rule.status !== "active") continue;
 
     if (verifier.kind !== "manual" && !isProvable(rule)) {
