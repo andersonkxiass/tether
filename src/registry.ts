@@ -33,15 +33,19 @@ export function parseFrontmatter(text: string): { data: unknown; body: string } 
   return { data: parse(match[1]!), body: match[2]! };
 }
 
-export async function loadRegistry(config: Config): Promise<Registry> {
+/** Absolute paths of the context files that match any of the globs, sorted. */
+export async function contextFiles(config: Config, globs: string[]): Promise<string[]> {
   const files = new Set<string>();
-  for (const pattern of config.ruleGlobs) {
+  for (const pattern of globs) {
     for await (const entry of glob(pattern, { cwd: config.root })) files.add(resolve(config.root, entry));
   }
+  return [...files].sort();
+}
 
+export async function loadRegistry(config: Config): Promise<Registry> {
   const rules: Rule[] = [];
   const issues: Issue[] = [];
-  for (const file of [...files].sort()) {
+  for (const file of await contextFiles(config, config.ruleGlobs)) {
     const shown = relative(config.root, file);
     const parsed = parseFrontmatterSafe(await readFile(file, "utf8"));
     if (parsed === "invalid-yaml") {
@@ -60,7 +64,7 @@ export async function loadRegistry(config: Config): Promise<Registry> {
   return { rules, issues };
 }
 
-function parseFrontmatterSafe(text: string): ReturnType<typeof parseFrontmatter> | "invalid-yaml" {
+export function parseFrontmatterSafe(text: string): ReturnType<typeof parseFrontmatter> | "invalid-yaml" {
   try {
     return parseFrontmatter(text);
   } catch {

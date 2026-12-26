@@ -136,6 +136,18 @@ export const configSchema = z
       .object({ warnDays: z.number().int().nonnegative().default(14) })
       .strict()
       .default({ warnDays: 14 }),
+    /** Globs of documents that say in their frontmatter which code they describe (`covers`). */
+    docs: pathList.default([]),
+    /** What an agent loads for a change, for `budget`. */
+    load: z
+      .object({
+        /** Globs of context files every session loads, such as AGENTS.md. */
+        always: pathList.default([]),
+        /** `budget` exits 1 above this. */
+        maxTokens: z.number().int().positive().optional(),
+      })
+      .strict()
+      .default({ always: [] }),
     /** Globs of files, besides the ones rules name, whose change `guard` reports. */
     protect: pathList.default([]),
     /** Per-verifier-run timeout. */
@@ -144,6 +156,12 @@ export const configSchema = z
     team: z.string().min(1).optional(),
   })
   .strict();
+
+/** The part of a document's frontmatter that tether reads; other fields are the team's own. */
+export const docSchema = z.object({
+  /** Repo name -> globs of the code this document describes, relative to that repo. */
+  covers: z.record(z.string(), pathList).optional(),
+});
 
 const slug = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "letters, digits, '.', '_' or '-'");
 

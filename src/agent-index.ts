@@ -9,6 +9,11 @@ export interface AgentIndex {
   budgetTokens: number;
 }
 
+/** Characters / 4: close enough to compare and to budget. */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
 /**
  * A compact rule list for agents: one line per rule, with where to read more.
  * Agents load this instead of the rule documents; the verifiers carry the detail.
@@ -36,5 +41,5 @@ export function buildAgentIndex(config: Config, rules: Rule[], onlyRepos: string
     }
   }
   const text = `${lines.join("\n")}\n`;
-  return { text, estimatedTokens: Math.ceil(text.length / 4), budgetTokens: config.budgetTokens };
+  return { text, estimatedTokens: estimateTokens(text), budgetTokens: config.budgetTokens };
 }

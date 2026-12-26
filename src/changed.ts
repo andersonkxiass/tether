@@ -23,15 +23,21 @@ export async function changedFiles(repoPath: string, base: string, config: Confi
  * prefixes. A rule with neither looks at the whole repo, so any change touches it.
  */
 export function touches(rule: Rule, files: string[]): boolean {
-  if (files.length === 0) return false;
-  if (rule.watch) {
-    const patterns = rule.watch.map(globToRegExp);
-    return files.some((file) => patterns.some((pattern) => pattern.test(file)));
-  }
+  return files.length > 0 && files.some(watcher(rule) ?? (() => true));
+}
+
+/** Tells whether the rule watches a file, or undefined when the rule looks at the whole repo. */
+export function watcher(rule: Rule): ((file: string) => boolean) | undefined {
+  if (rule.watch) return matcher(rule.watch);
   const paths = rule.verifier.kind === "manual" ? undefined : rule.verifier.paths;
-  if (!paths || paths.some((p) => p === "." || p === "./")) return true;
+  if (!paths || paths.some((p) => p === "." || p === "./")) return undefined;
   const prefixes = paths.map((p) => p.replace(/^\.\//, "").replace(/\/$/, ""));
-  return files.some((file) => prefixes.some((prefix) => file === prefix || file.startsWith(`${prefix}/`)));
+  return (file) => prefixes.some((prefix) => file === prefix || file.startsWith(`${prefix}/`));
+}
+
+export function matcher(globs: string[]): (file: string) => boolean {
+  const patterns = globs.map(globToRegExp);
+  return (file) => patterns.some((pattern) => pattern.test(file));
 }
 
 /** `**` crosses folders, `*` and `?` stay inside one. */

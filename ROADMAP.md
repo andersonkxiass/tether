@@ -11,15 +11,12 @@ Disagree with the order, or missing something? Open an issue.
 - **Expected signal.** `gaps` accepts any violation as a catch, even one unrelated to the mutant.
   A fixture or mutant will be able to declare text the verifier's output must contain, so it has
   to fail for the right reason.
-- **Code and spec change together.** A map from code paths to the documents that describe them. A
-  change to the code without the document fails, unless the commit has a `Docs-Unchanged: <reason>`
-  trailer.
+- **Code and spec change together.** Documents can already say which code they describe (`covers`).
+  Use it as a check: a change to the code without the document fails, unless the commit has a
+  `Docs-Unchanged: <reason>` trailer. Open question: how a pull request in a code repo proves that
+  the document changed in the context repo.
 - **Sample the trailers.** List a random sample of `Docs-Unchanged` commits for a person to check.
   Many false reasons mean the trailer is being pasted by habit, or the map is too wide.
-- **Code areas no rule covers.** List the code that no rule watches; once the map above exists, also
-  the code with no document and the documents with no code.
-- **Token estimate for a change.** Estimate what a change makes an agent load: the rules it touches
-  and, with the map, the documents. tether cannot measure a live session; the agent's host does that.
 
 ## Next: easier to adopt
 
@@ -35,8 +32,6 @@ Disagree with the order, or missing something? Open an issue.
   or code change for a person to review.
 - **Draft rules from existing checks.** `init` reads package scripts and CI steps and writes `draft`
   rules for a person to complete.
-- **Suggested code-to-document map.** Specs and code live in different repos and share no commits, so
-  candidates have to come from ticket keys or pull requests. A person reviews them.
 - **Why a rule exists.** Record the model version that made a rule necessary, so old rules can be
   tried again without it.
 - **HTML report.**

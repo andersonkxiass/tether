@@ -2,6 +2,10 @@
 rules: rules/**/*.md
 repos:
   backend-payments: ../backend-payments
+docs: docs/**/*.md
+load:
+  always: rules/README.md
+  maxTokens: 4000
 index:
   budgetTokens: 1500
 review:

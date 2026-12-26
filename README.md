@@ -31,6 +31,8 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
 | `tether report` | How consistent is the code with the rules? One page, for people | registry errors |
 | `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
+| `tether map` | Which documents describe which code, and what does nothing cover? | a document maps to code that is not there |
+| `tether budget` | How many tokens of context does the current change make an agent load? | over `load.maxTokens` |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
 | `tether rules` | Rules with their verifiers and resolved repo paths, for tools built on tether | never |
 
@@ -39,7 +41,7 @@ Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier c
 
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
 for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
-`--base <ref>` (check, guard), `--context-ref <ref>` (check), `--strict` (lint, gaps), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
+`--base <ref>` (check, guard, budget), `--suggest` (map), `--context-ref <ref>` (check), `--strict` (lint, gaps), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
 candidate patch without adding it to the rule), `--out <file>` (index, report),
 `--format md|json` (report), `--json`.
 
@@ -131,6 +133,38 @@ branch rules require a review from code owners.
 
 `--strict` closes one more door: `lint --strict` and `gaps --strict` fail on an active rule with no
 violating fixture or mutant, instead of only warning.
+
+## Documents and the code they describe
+
+A document can say which code it describes, in its own frontmatter. Other fields are left alone:
+
+```markdown
+---
+covers:
+  backend-payments: src/payments/**     # repo name: a glob or a list, relative to that repo
+---
+# Payments
+```
+
+Name the documents in the config with `docs: docs/**/*.md`. Then:
+
+- `tether map` lists each document with its code, and the folders that no document and no rule covers,
+  largest first. A rule that looks at the whole repo covers no folder in particular, so it does not
+  count. It exits 1 when a document maps to code that does not exist; uncovered code is information,
+  not a failure.
+- `tether map --suggest` proposes links to add. Documents and code live in different repos, so it
+  looks for ticket keys (`SHOP-12`) that commits on both sides share, at least two per link. These are
+  guesses: read both before adding one. Without ticket keys in commit messages it finds nothing.
+- `tether budget` estimates the context an agent loads for the current change: the files every session
+  loads, the rule index, and the rules and documents about the changed code. `--base <ref>` counts
+  everything since a ref. It does not count the code itself and cannot see what a session really uses;
+  the agent's host reports that.
+
+```yaml
+load:
+  always: [AGENTS.md]     # context files every session loads
+  maxTokens: 20000        # optional: budget exits 1 above this
+```
 
 ## Getting started
 
@@ -265,6 +299,7 @@ index:
 review:
   warnDays: 30                # warn this many days before review_by
 timeoutSeconds: 300           # per verifier run
+docs: docs/**/*.md            # optional: documents that map themselves to code
 protect: [".github/**"]       # optional: more files `guard` watches
 team: TEAM.md                 # optional: who rules can name as owner
 ```

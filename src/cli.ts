@@ -3,6 +3,9 @@ import { loadTeam, resolveOwner } from "./team.ts";
 import { existsSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { budget, type Budget } from "./budget.ts";
+import { codeMap, loadDocs, type CodeMap } from "./docs.ts";
+import { suggest, type Suggestion } from "./suggest.ts";
 import { buildAgentIndex } from "./agent-index.ts";
 import { check, type CheckItem } from "./check.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
@@ -41,12 +44,14 @@ Commands:
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
   report      One page for people: coverage, violations, gaps, ratchets, overdue reviews
   guard       List what made the context weaker than at --base: rules, verifiers, fixtures, baselines
+  map         Which documents describe which code, and the code that no document or rule covers
+  budget      Estimate the tokens an agent loads for the current change
   index       Print the compact rules index for agents, within a token budget
   rules       List the rules with their verifiers, and where each repo is (for tools: --json)
 
 Options:
   --config <file>         tether.config.yaml (default: search from the current dir upwards)
-  --repo <name>           Only this repo (repeatable). check and index
+  --repo <name>           Only this repo (repeatable). check, index, map, budget
   --repo-path <name=dir>  Where a repo is checked out, overriding the config (repeatable)
   --rule <id>             Only this rule (repeatable). check, gaps, ratchet, rules
   --mutant <patch>        gaps: judge this patch instead of the rule's fixtures and mutants
@@ -54,8 +59,10 @@ Options:
   --write                 ratchet: write the lowered baselines
   --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
   --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
+                          budget: the change is everything since this ref (default HEAD)
                           guard: compare with where the branch left this ref (default HEAD)
   --context-ref <ref>     check: judge with the context repo's rules at this git ref
+  --suggest               map: propose links from ticket keys shared by commits, for a person to review
   --strict                lint, gaps: a rule with no violating fixture or mutant fails
   --out <file>            index, report: write to a file instead of stdout
   --format <md|json>      report: Markdown (default) or JSON (same as --json)
@@ -81,6 +88,7 @@ async function main(argv: string[]): Promise<number> {
         mutant: { type: "string" },
         base: { type: "string" },
         "context-ref": { type: "string" },
+        suggest: { type: "boolean", default: false },
         strict: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -124,6 +132,11 @@ async function main(argv: string[]): Promise<number> {
   }
   if (values.strict && command !== "lint" && command !== "gaps") {
     console.error("tether: --strict only works with lint and gaps");
+    return EXIT.usage;
+  }
+
+  if (values.suggest && command !== "map") {
+    console.error("tether: --suggest only works with map");
     return EXIT.usage;
   }
 
@@ -225,6 +238,29 @@ async function main(argv: string[]): Promise<number> {
       if (items.some((i) => i.verdict === "error" || i.verdict === "unavailable")) return EXIT.verifier;
       return EXIT.ok;
     }
+    case "map": {
+      if (config.docs.length === 0) console.error("tether: no docs in the config, so only rules count as covering code");
+      const docs = await loadDocs(config);
+      if (values.suggest) {
+        const suggestions = await suggest(config, docs, repos);
+        out({ suggestions }, () => renderSuggestions(suggestions));
+        return EXIT.ok;
+      }
+      const result = await codeMap(config, registry.rules, docs, repos);
+      out(result, () => renderMap(result));
+      return result.issues.length > 0 ? EXIT.findings : EXIT.ok;
+    }
+    case "budget": {
+      let result;
+      try {
+        result = await budget(config, registry.rules, await loadDocs(config), values.base ?? "HEAD", repos);
+      } catch (error) {
+        console.error(`tether: ${(error as Error).message}`);
+        return EXIT.usage;
+      }
+      out(result, () => renderBudget(result));
+      return result.maxTokens !== null && result.estimatedTokens > result.maxTokens ? EXIT.findings : EXIT.ok;
+    }
     case "guard": {
       let base;
       try {
@@ -287,6 +323,42 @@ const MARK: Record<string, string> = {
   manual: "hand",
   skipped: "skip",
 };
+
+const MAX_AREAS = 20;
+
+function renderMap(map: CodeMap): string {
+  const lines: string[] = [];
+  for (const doc of map.docs) {
+    lines.push(doc.file);
+    for (const c of doc.covers) lines.push(`  ${c.repo}: ${c.globs.join(", ")} (${c.files === null ? "not checked" : `${c.files} file(s)`})`);
+    if (doc.covers.length === 0) lines.push("  covers nothing: no covers in its frontmatter");
+  }
+  for (const repo of map.repos) {
+    if (repo.files === null) {
+      lines.push("", `${repo.repo}: not checked, ${repo.detail}`);
+      continue;
+    }
+    lines.push("", `${repo.repo}: ${repo.files} file(s), ${repo.byDoc} covered by a document, ${repo.byRule} by a rule, ${repo.uncovered} by neither`);
+    for (const area of repo.areas.slice(0, MAX_AREAS)) lines.push(`  ${String(area.files).padStart(5)}  ${area.path}`);
+    if (repo.areas.length > MAX_AREAS) lines.push(`  and ${repo.areas.length - MAX_AREAS} more area(s): see --json`);
+  }
+  if (map.issues.length > 0) lines.push("", renderIssues(map.docs.length, map.issues).replace(/ rule\(s\), (?=\d+ error\(s\), \d+ warning\(s\)$)/, " document(s), "));
+  return lines.join("\n").trim() || "nothing to map: no docs and no repos";
+}
+
+function renderSuggestions(suggestions: Suggestion[]): string {
+  if (suggestions.length === 0) return "no suggestions: no document shares two ticket keys with a folder it does not cover yet";
+  const lines = suggestions.map((s) => `${s.doc}\n  covers: { ${s.repo}: ["${s.glob}"] }   # ${s.tickets.length} shared: ${s.tickets.slice(0, 5).join(", ")}${s.tickets.length > 5 ? ", ..." : ""}`);
+  return `${lines.join("\n")}\n\nguesses from commit history: read the document and the code before adding one`;
+}
+
+function renderBudget(b: Budget): string {
+  const lines = b.items.map((i) => `${String(i.tokens).padStart(7)}  ${i.kind.padEnd(6)} ${i.path}`);
+  lines.push(`${String(b.estimatedTokens).padStart(7)}  total${b.maxTokens === null ? "" : ` (max ${b.maxTokens})${b.estimatedTokens > b.maxTokens ? " OVER" : ""}`}`);
+  lines.push("", `for ${b.changedFiles} changed file(s) since ${b.base}. An estimate of context files only: not the code, nor what the session uses`);
+  if (b.withoutHistory.length > 0) lines.push(`not a git checkout, so everything about it is counted: ${b.withoutHistory.join(", ")}`);
+  return lines.join("\n");
+}
 
 function renderGuard(losses: Loss[], base: string): string {
   const since = `compared with ${base.slice(0, 12)}`;

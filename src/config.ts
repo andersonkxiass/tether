@@ -18,6 +18,9 @@ export interface Config {
   repos: Map<string, string>;
   /** Repo name -> command run in a scratch clone before mutants (see schema). */
   cloneSetup: Map<string, string>;
+  /** Globs of documents that map themselves to code. */
+  docs: string[];
+  load: { always: string[]; maxTokens?: number | undefined };
   /** Globs of extra files `guard` watches, relative to the root. */
   protect: string[];
   budgetTokens: number;
@@ -86,6 +89,8 @@ export function loadConfig(options: LoadConfigOptions): Config {
     ruleGlobs: result.data.rules,
     repos,
     cloneSetup,
+    docs: result.data.docs,
+    load: result.data.load,
     protect: result.data.protect,
     budgetTokens: result.data.index.budgetTokens,
     warnDays: result.data.review.warnDays,
