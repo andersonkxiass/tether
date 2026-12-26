@@ -240,8 +240,17 @@ repos:
     clone_setup: "{root}/scripts/clone-setup.sh {source}"   # {source}: the original repo
 ```
 
-In a JS monorepo, link `node_modules` but keep workspace packages pointing inside the clone, or
-the verifier loads the original code and every mutant passes unseen.
+In a JS monorepo, linking the whole `node_modules` folder makes workspace packages resolve to the
+original repo, so the verifier loads the original code and every mutant passes unseen. Copy
+[examples/monorepo/clone-setup.mjs](examples/monorepo/clone-setup.mjs) into the context repo: it links
+installed packages to the original and workspace packages to the clone.
+
+```yaml
+clone_setup: "node {root}/scripts/clone-setup.mjs {source}"
+```
+
+It follows the links npm creates for workspaces. If a package is imported from build output that git
+ignores (`dist/`), build it in `clone_setup` too: the clone only has committed files.
 
 ## Config
 
@@ -301,6 +310,10 @@ the verifier compares `computeFee` with that table on every bracket boundary plu
 random amounts. Its fixture `violating-card-boundary` (`<` instead of `<=`) is caught only by a
 boundary input; the random inputs alone miss it.
 
+`examples/context-self` is a context repo that is its own target (`repos: { context: . }`), with rules
+about content instead of code: no ticket status copied from the tracker, shipped plans archived and
+logged, no file missing from its index.
+
 ## Development
 
 Node 22.18 or later runs the TypeScript sources directly.
@@ -314,7 +327,8 @@ npm run build       # dist/, for the tether bin
 
 ## Limitations
 
-- Verifiers run through a POSIX shell (`sh`): Linux and macOS. Windows is not supported yet.
+- Verifiers run through a POSIX shell (`sh`): Linux and macOS. Windows is not supported yet. WSL
+  should work, but nobody has tested it.
 - Version 0.x: the rule and config schema may still change between minor versions.
 - Token counts are estimates (characters / 4), good for budgets, not for billing.
 

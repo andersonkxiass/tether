@@ -23,10 +23,6 @@ Disagree with the order, or missing something? Open an issue.
 
 ## Next: easier to adopt
 
-- **Rules about the context repo itself.** A context repo can already be its own target
-  (`repos: { context: . }`). Worked examples: no tracker status copied next to ticket keys, shipped
-  plans archived and listed in the decisions log, no file missing from its index.
-- **Monorepo example.** A `clone_setup` that keeps workspace packages inside the mutant clone.
 - **Changes over time.** Compare two `tether report --format json` files: violations added and fixed,
   baselines lowered. CI keeps the files; tether stores nothing.
 

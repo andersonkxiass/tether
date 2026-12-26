@@ -1,0 +1,4 @@
+# A context repo whose rules are about the context repo itself: it is its own target.
+rules: rules/*.md
+repos:
+  context: .
