@@ -1,0 +1,43 @@
+# Changelog
+
+Changes that matter to people who use tether. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). In 0.x, the config, rule format and CLI may
+change between minor versions.
+
+## Unreleased
+
+### Added
+
+- `tether report`: coverage, violations, gaps, ratchets and reviews on one page, in Markdown or JSON.
+- `tether guard`: lists what may have made the context weaker since a git ref. `protect` in the config
+  adds files for it to watch.
+- `check --context-ref <ref>`: judges the code with the rules of another ref.
+- `lint --strict` and `gaps --strict`: fail on active rules with no violating fixture or mutant.
+- `tether map`: which documents describe which code (`covers` in their frontmatter, `docs` in the
+  config), and the code nothing covers. `--suggest` proposes links from shared ticket keys.
+- `tether budget`: estimates the context tokens a change makes an agent load (`load` in the config).
+- `ratchet` verifiers, and `tether ratchet` to lower their baselines.
+- `tether rules`, `--rule`, `gaps --mutant`, and `schemaVersion` in every `--json` output.
+- A team file: `owner` must name a person or role from it, and `rules --json` resolves them.
+- `ratchet --json` items have the totals `allowed` and `measured`; `coverage --json` rows have
+  `unjudged`.
+- Examples: a context repo that checks itself, `clone_setup` for a monorepo, and a CODEOWNERS file.
+
+### Changed
+
+- `coverage` counts a rule as **proven** only when its verifier passes `gaps`. Before, having a violating
+  fixture or mutant was enough, so the number may drop. It now runs the verifiers and takes as long as
+  `gaps`.
+- Long verifier output keeps its end as well as its start in reports.
+
+### Fixed
+
+- `check --changed` skipped rules, and exited 0 on broken code, when a repo was a folder inside a larger
+  git repo or a changed file had a non-ASCII name. **If you use it in a hook or CI, update and run a full
+  `tether check` once.**
+- `check --changed` runs every rule on a repo that is a plain folder, not a git work tree.
+
+## 0.1.0 - 2026-12-23
+
+First public preview: `init`, `lint`, `coverage`, `check`, `gaps` and `index`. Not tagged and not
+published on npm.

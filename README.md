@@ -360,6 +360,8 @@ npm run typecheck
 npm run build       # dist/, for the tether bin
 ```
 
+To send a change, read [CONTRIBUTING.md](CONTRIBUTING.md). What changed: [CHANGELOG.md](CHANGELOG.md).
+
 ## Limitations
 
 - Verifiers run through a POSIX shell (`sh`): Linux and macOS. Windows is not supported yet. WSL
@@ -370,7 +372,8 @@ npm run build       # dist/, for the tether bin
 ## Security
 
 Command verifiers run shell commands from rule files. Treat the rule, verifier and fixture
-folders like CI configuration: see [Protecting the judge](#protecting-the-judge).
+folders like CI configuration: see [Protecting the judge](#protecting-the-judge). To report a
+vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
