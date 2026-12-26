@@ -43,7 +43,7 @@ Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir
 for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
 `--base <ref>` (check, guard, budget), `--suggest` (map), `--context-ref <ref>` (check), `--strict` (lint, gaps), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
 candidate patch without adding it to the rule), `--out <file>` (index, report),
-`--format md|json` (report), `--json`.
+`--format md|json` and `--since <report.json>` (report), `--json`.
 
 `--json` output always carries `schemaVersion` (currently `1`). It is bumped on any breaking
 change to the shape (a field removed, renamed or retyped); new fields do not bump it. Tools built
@@ -56,7 +56,8 @@ false positives, untested rules, ratchet positions, reviews, and the commits it 
 
 ```sh
 tether report --out report.md
-tether report --format json --out report.json   # keep one per CI run to compare over time
+tether report --format json --out report.json   # keep one per CI run
+tether report --since last-week.json            # adds what changed since a saved report
 ```
 
 - It runs `check`, `gaps` and every ratchet, so it takes as long as they do. It is a summary, not a
@@ -66,6 +67,9 @@ tether report --format json --out report.json   # keep one per CI run to compare
 - A verifier that cannot run lowers the numbers, so the report lists every check that did not run.
   Quote numbers from CI, where the tools are installed; with the same commits, date and tools they
   come out the same.
+- `--since` shows the numbers that moved, every check and verifier whose result changed, and ratchet
+  totals. A violation whose check stopped running shows as `violation` → `unavailable`, not as fixed.
+  tether keeps no history: store the JSON files where your CI keeps its artifacts.
 
 ## Running only what a change touches
 

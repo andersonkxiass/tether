@@ -1,3 +1,4 @@
+import type { Changes } from "./compare.ts";
 import { check, type CheckItem } from "./check.ts";
 import type { Config } from "./config.ts";
 import { coverage, percent, type CoverageRow } from "./coverage.ts";
@@ -29,6 +30,8 @@ export interface Report {
   reviews: Review[];
   /** Rule files that could not be read: missing from every number above. */
   registryIssues: Issue[];
+  /** With `--since`: what is different from an earlier report. */
+  changes?: Changes;
 }
 
 /** Everything the other commands find, in one object. Runs every active rule's verifier; writes nothing. */
@@ -92,6 +95,8 @@ export function renderReport(r: Report): string {
   );
   if (notRun.length > 0) lines.push("", "Some checks did not run here, so these numbers are incomplete: see [Did not run](#did-not-run).");
 
+  if (r.changes) lines.push(...renderChanges(r.changes));
+
   lines.push(
     ...section(
       "Coverage by repo",
@@ -118,6 +123,25 @@ export function renderReport(r: Report): string {
     ),
   );
   return `${lines.join("\n")}\n`;
+}
+
+function renderChanges(c: Changes): string[] {
+  const lines = ["", `## Since ${cell(c.since.date)}`, "", `Compared with context ${describe(c.since.context)}.`];
+  const moved = c.numbers.filter((n) => n.from !== n.to);
+  if (moved.length + c.checks.length + c.gaps.length + c.ratchets.length === 0) return [...lines, "", "Nothing changed."];
+  const span = (from: number | null, to: number | null) => [String(from ?? "—"), String(to ?? "—")];
+  const table = (title: string, head: string[], rows: string[][]) => section(title, head, rows).map((line) => line.replace(/^## /, "### "));
+  return [
+    ...lines,
+    ...table("Numbers", ["", "Before", "Now", "Change"], moved.map((n) => [n.name, ...span(n.from, n.to), `${n.to > n.from ? "+" : ""}${n.to - n.from}`])),
+    ...table("Checks", ["Rule", "Repo", "Before", "Now"], c.checks.map((i) => [i.rule, i.repo, i.from ?? "—", i.to ?? "—"])),
+    ...table("Verifiers", ["Rule", "Before", "Now"], c.gaps.map((i) => [i.rule, i.from ?? "—", i.to ?? "—"])),
+    ...table(
+      "Ratchet totals",
+      ["Rule", "Measured before", "Now", "Allowed before", "Now"],
+      c.ratchets.map((i) => [i.rule, ...span(i.measured.from, i.measured.to), ...span(i.allowed.from, i.allowed.to)]),
+    ),
+  ];
 }
 
 /** A heading and a table, or nothing when there are no rows. */

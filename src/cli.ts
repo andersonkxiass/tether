@@ -16,6 +16,7 @@ import { guard, type Loss } from "./guard.ts";
 import { snapshot } from "./snapshot.ts";
 import { lint } from "./lint.ts";
 import { ratchet, type RatchetItem } from "./ratchet.ts";
+import { compare, readReport } from "./compare.ts";
 import { renderReport, report } from "./report.ts";
 import { contextTrailer, describe, provenance, type Provenance } from "./provenance.ts";
 import { loadRegistry, type Issue } from "./registry.ts";
@@ -66,6 +67,7 @@ Options:
   --strict                lint, gaps: a rule with no violating fixture or mutant fails
   --out <file>            index, report: write to a file instead of stdout
   --format <md|json>      report: Markdown (default) or JSON (same as --json)
+  --since <report.json>   report: add what changed since a report saved with --format json
   --json                  Machine-readable output
   -h, --help              Show this help
   -v, --version           Show the version`;
@@ -82,6 +84,7 @@ async function main(argv: string[]): Promise<number> {
         "repo-path": { type: "string", multiple: true },
         out: { type: "string" },
         format: { type: "string" },
+        since: { type: "string" },
         changed: { type: "boolean", default: false },
         rule: { type: "string", multiple: true },
         write: { type: "boolean", default: false },
@@ -137,6 +140,11 @@ async function main(argv: string[]): Promise<number> {
 
   if (values.suggest && command !== "map") {
     console.error("tether: --suggest only works with map");
+    return EXIT.usage;
+  }
+
+  if (values.since !== undefined && command !== "report") {
+    console.error("tether: --since only works with report (the other commands take --base <ref>)");
     return EXIT.usage;
   }
 
@@ -201,7 +209,16 @@ async function main(argv: string[]): Promise<number> {
         console.error(values.json ? "tether: --json and --format md contradict each other" : `tether: --format takes md or json, got "${format}"`);
         return EXIT.usage;
       }
-      const result = await report(config, registry);
+      let earlier;
+      try {
+        // Before running anything: a wrong file should fail at once. And --out may overwrite it.
+        if (values.since !== undefined) earlier = readReport(resolve(process.cwd(), values.since), SCHEMA_VERSION);
+      } catch (error) {
+        console.error(`tether: ${(error as Error).message}`);
+        return EXIT.usage;
+      }
+      const now = await report(config, registry);
+      const result = earlier ? { ...now, changes: compare(earlier, now) } : now;
       const text = format === "json" ? `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...result }, null, 2)}\n` : renderReport(result);
       if (values.out) writeFileSync(resolve(process.cwd(), values.out), text);
       else process.stdout.write(text);
