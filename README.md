@@ -32,6 +32,7 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 | `tether report` | How consistent is the code with the rules? One page, for people | registry errors |
 | `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
 | `tether map` | Which documents describe which code, and what does nothing cover? | a document maps to code that is not there |
+| `tether docs` | Did the code change without the document that describes it? | a document is not accounted for |
 | `tether budget` | How many tokens of context does the current change make an agent load? | over `load.maxTokens` |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
 | `tether rules` | Rules with their verifiers and resolved repo paths, for tools built on tether | never |
@@ -41,7 +42,7 @@ Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier c
 
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
 for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
-`--base <ref>` (check, guard, budget), `--suggest` (map), `--context-ref <ref>` (check), `--strict` (lint, gaps), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
+`--base <ref>` (check, guard, docs, budget), `--suggest` (map), `--context-ref <ref>` (check), `--strict` (lint, gaps), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
 candidate patch without adding it to the rule), `--out <file>` (index, report),
 `--format md|json` and `--since <report.json>` (report), `--json`.
 
@@ -107,8 +108,8 @@ tether guard --base origin/main     # needs the full history in CI (fetch-depth:
 ```
 
 It reports a rule that was removed, deactivated or narrowed; a changed verifier definition; a fixture
-or mutant removed or edited; an `expect` dropped or changed; a ratchet baseline that went up; and a change to any file the verifier
-is made of. It finds those by following the paths written in the command and in the files it names,
+or mutant removed or edited; an `expect` dropped or changed; a ratchet baseline that went up; code that
+no document covers any more; and a change to any file the verifier is made of. It finds those files by following the paths written in the command and in the files it names,
 such as `verifiers/x.mjs` and the `../models/y.json` it reads. A path that is built at run time is
 not found, so list those files, and the workflow that runs tether, in the config:
 
@@ -163,6 +164,40 @@ Name the documents in the config with `docs: docs/**/*.md`. Then:
   loads, the rule index, and the rules and documents about the changed code. `--base <ref>` counts
   everything since a ref. It does not count the code itself and cannot see what a session really uses;
   the agent's host reports that.
+
+### Code and document change together
+
+The code and its document usually live in different repos, so a pull request to the code cannot show
+that the document changed. `tether docs --base <ref>` asks its commits to say so. For every document
+that covers a file the branch changed, it needs one of these trailers, at the end of a commit message
+in the code repo:
+
+```
+Docs-Updated: payments-context@9bd9d24138f8
+Docs-Unchanged: renames a private function
+```
+
+- `Docs-Updated` names a commit in the context repo, and tether checks it: the commit must be in the
+  context branch that is checked out, must change that document, and must be newer than the last change
+  to the same code before the branch, so one old edit cannot vouch for every later change. Merge the
+  document first, then name the merged commit.
+- `Docs-Unchanged` needs a reason, for people to read. It speaks for its commit and the earlier ones in
+  the branch. Code committed later needs its own, and `git commit --allow-empty` can add one without
+  rewriting history.
+- When the document is in the same git repo as the code, changing both in the branch is enough.
+
+In CI for the code repo, with the full history of both repos (`fetch-depth: 0`):
+
+```sh
+tether docs --config context/tether.config.yaml --repo app --repo-path app=. --base origin/main
+```
+
+It exits 1 when a document is not accounted for and 3 when it cannot tell, such as when history is
+missing. If you squash pull requests, keep the trailers in the squashed message. tether shows that the
+document changed, not that it is right: that takes a reviewer. `tether guard` reports a document that
+stops covering code, since that would switch this check off.
+
+### What a change makes an agent load
 
 ```yaml
 load:

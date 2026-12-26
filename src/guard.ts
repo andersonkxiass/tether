@@ -3,11 +3,12 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { globToRegExp } from "./changed.ts";
 import type { Config } from "./config.ts";
+import type { Doc } from "./docs.ts";
 import type { Registry, Rule } from "./registry.ts";
 import type { Verifier } from "./schema.ts";
 import { compareCounts, readBaseline } from "./verifiers.ts";
 
-export type LossKind = "rule" | "scope" | "verifier" | "watch" | "review" | "fixture" | "mutant" | "expect" | "baseline" | "config" | "file";
+export type LossKind = "rule" | "scope" | "verifier" | "watch" | "review" | "fixture" | "mutant" | "expect" | "baseline" | "covers" | "config" | "file";
 
 /** Something that protected the code in the base context and is gone, changed or looser now. */
 export interface Loss {
@@ -20,6 +21,7 @@ export interface Loss {
 interface Side {
   config: Config;
   registry: Registry;
+  docs: Doc[];
 }
 
 /**
@@ -99,13 +101,21 @@ export function guard(base: Side, now: Side): Loss[] {
     if (now.config.cloneSetup.get(name) !== setup) lose(`clone_setup of ${name} changed`);
     if (setup) depend(namedFiles(setup, base.config.root, true), null);
   }
+  const covered = new Set(now.docs.flatMap((doc) => doc.covers.flatMap((c) => c.globs.map((glob) => `${c.repo} ${glob}`))));
+  for (const doc of base.docs) {
+    for (const { repo, globs } of doc.covers) {
+      for (const glob of globs) {
+        if (!covered.has(`${repo} ${glob}`)) losses.push({ kind: "covers", rule: null, message: `no document covers ${glob} in ${repo} any more (${doc.file} did)` });
+      }
+    }
+  }
   for (const glob of base.config.protect) {
     if (!now.config.protect.includes(glob)) losses.push({ kind: "config", rule: null, message: `protect no longer covers ${glob}` });
   }
   if (base.config.protect.length > 0) {
     const patterns = base.config.protect.map(globToRegExp);
-    const covered = filesIn(base.config.root).filter((file) => patterns.some((p) => p.test(relative(base.config.root, file).split(sep).join("/"))));
-    depend(covered, null);
+    const protectedFiles = filesIn(base.config.root).filter((file) => patterns.some((p) => p.test(relative(base.config.root, file).split(sep).join("/"))));
+    depend(protectedFiles, null);
   }
 
   const baselines = new Set(base.registry.rules.flatMap((r) => (r.verifier.kind === "ratchet" ? [resolve(base.config.root, r.verifier.baseline)] : [])));

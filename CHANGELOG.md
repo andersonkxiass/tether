@@ -15,6 +15,8 @@ change between minor versions.
 - `lint --strict` and `gaps --strict`: fail on active rules with no violating fixture or mutant.
 - `tether map`: which documents describe which code (`covers` in their frontmatter, `docs` in the
   config), and the code nothing covers. `--suggest` proposes links from shared ticket keys.
+- `tether docs --base <ref>`: fails when code changes without its document. Commits account for it with
+  `Docs-Updated: <context>@<commit>`, which tether verifies, or `Docs-Unchanged: <reason>`.
 - `tether budget`: estimates the context tokens a change makes an agent load (`load` in the config).
 - `expect` in a rule: text the verifier must print for a violating fixture or mutant to count as caught.
 - `report --since <report.json>`: what changed since an earlier report.

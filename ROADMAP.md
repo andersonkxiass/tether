@@ -8,10 +8,6 @@ Disagree with the order, or missing something? Open an issue.
 
 ## Now: documents that keep up with the code
 
-- **Code and spec change together.** Documents can already say which code they describe (`covers`).
-  Use it as a check: a change to the code without the document fails, unless the commit has a
-  `Docs-Unchanged: <reason>` trailer. Open question: how a pull request in a code repo proves that
-  the document changed in the context repo.
 - **Sample the trailers.** List a random sample of `Docs-Unchanged` commits for a person to check.
   Many false reasons mean the trailer is being pasted by habit, or the map is too wide.
 

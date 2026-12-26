@@ -5,6 +5,7 @@ import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { budget, type Budget } from "./budget.ts";
 import { codeMap, loadDocs, type CodeMap } from "./docs.ts";
+import { drift, type Drift } from "./drift.ts";
 import { suggest, type Suggestion } from "./suggest.ts";
 import { buildAgentIndex } from "./agent-index.ts";
 import { check, type CheckItem } from "./check.ts";
@@ -46,13 +47,14 @@ Commands:
   report      One page for people: coverage, violations, gaps, ratchets, overdue reviews
   guard       List what made the context weaker than at --base: rules, verifiers, fixtures, baselines
   map         Which documents describe which code, and the code that no document or rule covers
+  docs        Did the code change without the document that describes it? (needs --base)
   budget      Estimate the tokens an agent loads for the current change
   index       Print the compact rules index for agents, within a token budget
   rules       List the rules with their verifiers, and where each repo is (for tools: --json)
 
 Options:
   --config <file>         tether.config.yaml (default: search from the current dir upwards)
-  --repo <name>           Only this repo (repeatable). check, index, map, budget
+  --repo <name>           Only this repo (repeatable). check, index, map, docs, budget
   --repo-path <name=dir>  Where a repo is checked out, overriding the config (repeatable)
   --rule <id>             Only this rule (repeatable). check, gaps, ratchet, rules
   --mutant <patch>        gaps: judge this patch instead of the rule's fixtures and mutants
@@ -61,6 +63,7 @@ Options:
   --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
   --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
                           budget: the change is everything since this ref (default HEAD)
+                          docs: judge the commits since the branch left this ref (required)
                           guard: compare with where the branch left this ref (default HEAD)
   --context-ref <ref>     check: judge with the context repo's rules at this git ref
   --suggest               map: propose links from ticket keys shared by commits, for a person to review
@@ -267,6 +270,18 @@ async function main(argv: string[]): Promise<number> {
       out(result, () => renderMap(result));
       return result.issues.length > 0 ? EXIT.findings : EXIT.ok;
     }
+    case "docs": {
+      if (values.base === undefined || config.docs.length === 0) {
+        console.error(values.base === undefined ? "tether: docs needs --base <ref>, such as origin/main" : "tether: no docs in the config, so there is nothing to compare the code with");
+        return EXIT.usage;
+      }
+      const { docs, issues } = await loadDocs(config);
+      const result = { ...(await drift(config, docs, values.base, repos)), issues };
+      out(result, () => renderDrift(result, config.name));
+      // A document whose covers cannot be read would otherwise drop out without a word.
+      if (issues.length > 0 || result.items.some((i) => i.status === "missing")) return EXIT.findings;
+      return result.problems.length > 0 ? EXIT.verifier : EXIT.ok;
+    }
     case "budget": {
       let result;
       try {
@@ -288,7 +303,10 @@ async function main(argv: string[]): Promise<number> {
         return EXIT.usage;
       }
       cleanups.push(base.dispose);
-      const losses = guard({ config: base.config, registry: await loadRegistry(base.config) }, { config, registry });
+      const losses = guard(
+        { config: base.config, registry: await loadRegistry(base.config), docs: (await loadDocs(base.config)).docs },
+        { config, registry, docs: (await loadDocs(config)).docs },
+      );
       out({ base: base.commit, losses }, () => renderGuard(losses, base.commit));
       return losses.length > 0 ? EXIT.findings : EXIT.ok;
     }
@@ -367,6 +385,18 @@ function renderSuggestions(suggestions: Suggestion[]): string {
   if (suggestions.length === 0) return "no suggestions: no document shares two ticket keys with a folder it does not cover yet";
   const lines = suggestions.map((s) => `${s.doc}\n  covers: { ${s.repo}: ["${s.glob}"] }   # ${s.tickets.length} shared: ${s.tickets.slice(0, 5).join(", ")}${s.tickets.length > 5 ? ", ..." : ""}`);
   return `${lines.join("\n")}\n\nguesses from commit history: read the document and the code before adding one`;
+}
+
+function renderDrift({ items, problems, issues }: Drift & { issues: Issue[] }, context: string): string {
+  const lines = issues.map((i) => `error     ${i.file}: ${i.message}`);
+  for (const p of problems) lines.push(`error     ${p.repo}: ${p.message}`);
+  for (const i of items) {
+    lines.push(`${i.status.padEnd(9)} ${i.doc} [${i.repo}] ${i.files.length} file(s) changed`, indent(i.detail, 10));
+  }
+  if (items.some((i) => i.status === "missing")) {
+    lines.push("", "update the document in the context repo and add to a commit here:", `  Docs-Updated: ${context}@<commit>`, "or say why it still holds:", "  Docs-Unchanged: <reason>");
+  }
+  return lines.join("\n") || "no change to code that a document covers";
 }
 
 function renderBudget(b: Budget): string {
