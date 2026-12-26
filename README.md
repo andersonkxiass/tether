@@ -29,6 +29,7 @@ a fixture or a spec update. Only a verifier that runs decides whether the code c
 | `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
+| `tether report` | How consistent is the code with the rules? One page, for people | registry errors |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
 | `tether rules` | Rules with their verifiers and resolved repo paths, for tools built on tether | never |
 
@@ -38,11 +39,30 @@ Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier c
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
 for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
 `--base <ref>` (check), `--write` (ratchet), `--mutant <patch>` (gaps, with one `--rule`: judge a
-candidate patch without adding it to the rule), `--out <file>` (index), `--json`.
+candidate patch without adding it to the rule), `--out <file>` (index, report),
+`--format md|json` (report), `--json`.
 
 `--json` output always carries `schemaVersion` (currently `1`). It is bumped on any breaking
 change to the shape (a field removed, renamed or retyped); new fields do not bump it. Tools built
 on tether should check it.
+
+## A report for people
+
+`tether report` puts the answers on one page, in Markdown or JSON: coverage, violations, gaps and
+false positives, untested rules, ratchet positions, reviews, and the commits it looked at.
+
+```sh
+tether report --out report.md
+tether report --format json --out report.json   # keep one per CI run to compare over time
+```
+
+- It runs `check`, `gaps` and every ratchet, so it takes as long as they do. It is a summary, not a
+  gate: findings do not change its exit code. Use `check` and `gaps` to fail a build.
+- **Proven** means the verifier caught every violating fixture and mutant in this run and flagged no
+  conforming one. Having fixtures is not enough.
+- A verifier that cannot run lowers the numbers, so the report lists every check that did not run.
+  Quote numbers from CI, where the tools are installed; with the same commits, date and tools they
+  come out the same.
 
 ## Running only what a change touches
 

@@ -74,8 +74,7 @@ export function lint(config: Config, registry: Registry, today: Date = new Date(
     }
 
     if (rule.review_by) {
-      const due = Date.parse(`${rule.review_by}T00:00:00Z`);
-      const days = Math.floor((due - startOfDayUtc(today)) / DAY_MS);
+      const days = daysUntil(rule.review_by, today);
       if (days < 0) report("error", `review overdue since ${rule.review_by}`);
       else if (days <= config.warnDays) report("warning", `review due in ${days} day(s) (${rule.review_by})`);
     }
@@ -90,6 +89,11 @@ export function isProvable(rule: Rule): boolean {
 
 export function fixtureDirs(rule: Rule): string[] {
   return [...(rule.fixtures?.violating ?? []), ...(rule.fixtures?.conforming ?? [])];
+}
+
+/** Whole days from today (UTC) to a YYYY-MM-DD date; negative when it is past. */
+export function daysUntil(date: string, today: Date): number {
+  return Math.floor((Date.parse(`${date}T00:00:00Z`) - startOfDayUtc(today)) / DAY_MS);
 }
 
 function startOfDayUtc(date: Date): number {

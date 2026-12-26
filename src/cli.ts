@@ -11,6 +11,7 @@ import { gaps, type GapItem } from "./gaps.ts";
 import { init, InitError } from "./init.ts";
 import { lint } from "./lint.ts";
 import { ratchet, type RatchetItem } from "./ratchet.ts";
+import { renderReport, report } from "./report.ts";
 import { contextTrailer, describe, provenance, type Provenance } from "./provenance.ts";
 import { loadRegistry, type Issue } from "./registry.ts";
 
@@ -36,6 +37,7 @@ Commands:
   check       Run each active rule's verifier against the repos in its scope
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
+  report      One page for people: coverage, violations, gaps, ratchets, overdue reviews
   index       Print the compact rules index for agents, within a token budget
   rules       List the rules with their verifiers, and where each repo is (for tools: --json)
 
@@ -49,7 +51,8 @@ Options:
   --write                 ratchet: write the lowered baselines
   --changed               check: only rules whose watched files changed (vs HEAD, untracked included)
   --base <ref>            check: compare with this git ref instead of HEAD (implies --changed)
-  --out <file>            index: write to a file instead of stdout
+  --out <file>            index, report: write to a file instead of stdout
+  --format <md|json>      report: Markdown (default) or JSON (same as --json)
   --json                  Machine-readable output
   -h, --help              Show this help
   -v, --version           Show the version`;
@@ -65,6 +68,7 @@ async function main(argv: string[]): Promise<number> {
         repo: { type: "string", multiple: true },
         "repo-path": { type: "string", multiple: true },
         out: { type: "string" },
+        format: { type: "string" },
         changed: { type: "boolean", default: false },
         rule: { type: "string", multiple: true },
         write: { type: "boolean", default: false },
@@ -148,6 +152,22 @@ async function main(argv: string[]): Promise<number> {
         );
         return [`${"scope".padEnd(24)} ${"active".padStart(6)} ${"executable".padStart(10)} ${"proven".padStart(7)} ${"manual".padStart(6)}`, ...rows, ...(result.total.unjudged > 0 ? [`\n${result.total.unjudged} rule(s) could not be judged here, so they do not count as proven: see tether gaps`] : [])].join("\n");
       });
+      return registry.issues.length > 0 ? EXIT.findings : EXIT.ok;
+    }
+    case "report": {
+      if (repos.length > 0 || ruleIds.length > 0) {
+        console.error("tether: report covers the whole context; it does not take --repo or --rule");
+        return EXIT.usage;
+      }
+      const format = values.format ?? (values.json ? "json" : "md");
+      if (!["md", "json"].includes(format) || (values.json && format !== "json")) {
+        console.error(values.json ? "tether: --json and --format md contradict each other" : `tether: --format takes md or json, got "${format}"`);
+        return EXIT.usage;
+      }
+      const result = await report(config, registry);
+      const text = format === "json" ? `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, ...result }, null, 2)}\n` : renderReport(result);
+      if (values.out) writeFileSync(resolve(process.cwd(), values.out), text);
+      else process.stdout.write(text);
       return registry.issues.length > 0 ? EXIT.findings : EXIT.ok;
     }
     case "check": {

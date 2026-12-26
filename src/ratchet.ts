@@ -28,6 +28,10 @@ export interface RatchetItem {
   status: RatchetStatus;
   changes: RatchetChange[];
   detail: string;
+  /** Sum of the baseline, before any change this run made. Absent when it could not be read. */
+  allowed?: number;
+  /** Sum of what the code measures now. Absent when it was not measured everywhere. */
+  measured?: number;
 }
 
 /**
@@ -40,6 +44,7 @@ export async function ratchet(config: Config, rules: Rule[], options: { write: b
   for (const rule of rules) {
     const verifier = rule.verifier;
     if (rule.status !== "active" || verifier.kind !== "ratchet") continue;
+    const totals: Pick<RatchetItem, "allowed" | "measured"> = {};
     const item = (status: RatchetStatus, detail: string, changes: RatchetChange[] = []): RatchetItem => ({
       rule: rule.id,
       title: rule.title,
@@ -47,11 +52,13 @@ export async function ratchet(config: Config, rules: Rule[], options: { write: b
       status,
       changes,
       detail,
+      ...totals,
     });
 
     let baseline: Counts;
     try {
       baseline = readBaseline(verifier, config);
+      totals.allowed = sum(baseline);
     } catch (error) {
       items.push(item("error", (error as Error).message));
       continue;
@@ -77,6 +84,7 @@ export async function ratchet(config: Config, rules: Rule[], options: { write: b
       continue;
     }
 
+    totals.measured = sum(now);
     const { grew, tighter } = compareCounts(now, baseline);
     if (grew.length > 0) {
       items.push(item("blocked", grew.map(([key, n, allowed]) => `${key}: ${n} (baseline ${allowed})`).join("\n")));
@@ -98,4 +106,8 @@ export async function ratchet(config: Config, rules: Rule[], options: { write: b
     items.push(item(options.write ? "tightened" : "tightenable", "", changes));
   }
   return items;
+}
+
+function sum(counts: Counts): number {
+  return Object.values(counts).reduce((a, b) => a + b, 0);
 }

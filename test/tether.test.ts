@@ -13,6 +13,7 @@ import { gaps, type Verdict } from "../src/gaps.ts";
 import { lint } from "../src/lint.ts";
 import { loadRegistry, parseFrontmatter } from "../src/registry.ts";
 import type { Verifier } from "../src/schema.ts";
+import { renderReport, report } from "../src/report.ts";
 import { exec, runVerifier } from "../src/verifiers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -552,8 +553,61 @@ describe("--rule and schemaVersion", () => {
   });
 
   test("every --json output carries schemaVersion 1", () => {
-    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "index", "rules"]) {
+    for (const command of ["lint", "coverage", "check", "gaps", "ratchet", "report", "index", "rules"]) {
       assert.equal(JSON.parse(run(command, "--json").stdout).schemaVersion, 1, command);
     }
+  });
+});
+
+describe("report", () => {
+  const command = (id: string, extra: string) => rule(`id: ${id}\ntitle: "${id} a|b"\nowner: ana\nstatus: active\nscope: [api]\n${extra}`);
+  const root = () =>
+    contextRepo({
+      "tether.config.yaml": "repos:\n  api: ./api\n",
+      "api/a.txt": "x\n",
+      "bad/a.txt": "x\n",
+      "base.json": '{ "a": 5 }',
+      "rules/1.md": command("T-1", 'review_by: 2026-01-01\nverifier: { kind: command, run: "echo broken; false {target}" }\nfixtures: { violating: bad }'),
+      "rules/2.md": command("T-2", 'verifier: { kind: command, run: "true {target}" }\nfixtures: { violating: bad }'),
+      "rules/3.md": command("T-3", 'verifier: { kind: command, run: "true {target}", requires: [no-such-tool-xyz] }\nfixtures: { violating: bad }'),
+      "rules/4.md": command("T-4", `verifier: { kind: ratchet, measure: "echo '{\\"a\\": 3}' # {target}", baseline: base.json }`),
+    });
+  const build = async (dir: string) => {
+    const config = loadConfig({ cwd: dir });
+    return report(config, await loadRegistry(config), new Date("2026-01-11T12:00:00Z"));
+  };
+
+  test("collects what the other commands find", async () => {
+    const result = await build(root());
+    assert.deepEqual(result.coverage.total, { scope: "all", active: 4, executable: 4, proven: 1, unjudged: 1, manual: 0 });
+    assert.deepEqual(result.check.map((i) => i.outcome), ["violation", "pass", "unavailable", "pass"]);
+    assert.deepEqual(result.gaps.map((i) => i.verdict), ["caught", "gap", "unavailable", "untested"]);
+    assert.deepEqual(result.ratchets.map((i) => [i.status, i.measured, i.allowed]), [["tightenable", 3, 5]]);
+    assert.deepEqual(result.reviews.map((i) => [i.rule, i.days]), [["T-1", -10]]);
+  });
+
+  test("Markdown is the same on every run, names what did not run and escapes titles", async () => {
+    const dir = root();
+    const text = renderReport(await build(dir));
+    assert.equal(renderReport(await build(dir)), text);
+    assert.match(text, /Rules with a proven verifier \| 1 of 4 \(25%\)/);
+    assert.match(text, /\| T-1 \| api \| T-1 a\\\|b \|/);
+    assert.match(text, /\| T-3 \| check in api \| unavailable \| no-such-tool-xyz is not installed \|/);
+    assert.match(text, /\| T-4 \| tightenable \| 3 \| 5 \|/);
+    assert.match(text, /10 day\(s\) overdue/);
+  });
+
+  test("cli: findings exit 0, --out writes the file, bad options and broken rules do not pass", () => {
+    const dir = root();
+    const run = (...args: string[]) => spawnSync(process.execPath, [cli, "report", ...args], { cwd: dir, encoding: "utf8" });
+    const written = run("--format", "json", "--out", "r.json");
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(written.stdout, "");
+    assert.equal(JSON.parse(readFileSync(join(dir, "r.json"), "utf8")).schemaVersion, 1);
+    for (const args of [["--format", "html"], ["--json", "--format", "md"], ["--rule", "T-1"], ["--repo", "api"]]) assert.equal(run(...args).status, 2, args.join(" "));
+    writeFileSync(join(dir, "rules/broken.md"), rule("id: nope"));
+    const broken = run();
+    assert.equal(broken.status, 1);
+    assert.match(broken.stdout, /error\(s\) in rule files/);
   });
 });
