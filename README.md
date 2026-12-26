@@ -151,15 +151,19 @@ covers:
 # Payments
 ```
 
-Name the documents in the config with `docs: docs/**/*.md`. Then:
+Name the documents in the config with `docs: docs/**/*.md`. For documents that live beside the code,
+start the glob with the repo: `docs: "{repo:backend-payments}/docs/**/*.md"` (the quotes are needed). It
+follows `--repo-path`, which a path such as `../backend-payments/docs` does not. `load.always` takes
+the same form. Then:
 
 - `tether map` lists each document with its code, and the folders that no document and no rule covers,
   largest first. A rule that looks at the whole repo covers no folder in particular, so it does not
   count. It exits 1 when a document maps to code that does not exist; uncovered code is information,
   not a failure.
-- `tether map --suggest` proposes links to add. Documents and code live in different repos, so it
-  looks for ticket keys (`SHOP-12`) that commits on both sides share, at least two per link. These are
-  guesses: read both before adding one. Without ticket keys in commit messages it finds nothing.
+- `tether map --suggest` proposes links to add, from work that changed both the document and the code:
+  commits that name the same ticket key (`SHOP-12`), in any repo, or one commit that changed both when
+  they share a repo. It needs at least two per link. These are guesses, and many will be wrong: read
+  both before adding one. A document that rarely changes gets no suggestion.
 - `tether budget` estimates the context an agent loads for the current change: the files every session
   loads, the rule index, and the rules and documents about the changed code. `--base <ref>` counts
   everything since a ref. It does not count the code itself and cannot see what a session really uses;
@@ -167,24 +171,23 @@ Name the documents in the config with `docs: docs/**/*.md`. Then:
 
 ### Code and document change together
 
-The code and its document usually live in different repos, so a pull request to the code cannot show
-that the document changed. `tether docs --base <ref>` asks its commits to say so. For every document
-that covers a file the branch changed, it needs one of these trailers, at the end of a commit message
-in the code repo:
+`tether docs --base <ref>` checks every document that covers a file the branch changed. When the
+document is in the same git repo as the code, changing both in the branch is enough. When it is in
+another repo, a pull request to the code cannot show that the document changed, so a commit has to say
+so, with one of these trailers at the end of its message. `Docs-Unchanged` works in both cases:
 
 ```
 Docs-Updated: payments-context@9bd9d24138f8
 Docs-Unchanged: renames a private function
 ```
 
-- `Docs-Updated` names a commit in the context repo, and tether checks it: the commit must be in the
-  context branch that is checked out, must change that document, and must be newer than the last change
+- `Docs-Updated` names a commit in the document's repo, and tether checks it: the commit must be in the
+  branch that is checked out there, must change that document, and must be newer than the last change
   to the same code before the branch, so one old edit cannot vouch for every later change. Merge the
   document first, then name the merged commit.
 - `Docs-Unchanged` needs a reason, for people to read. It speaks for its commit and the earlier ones in
   the branch. Code committed later needs its own, and `git commit --allow-empty` can add one without
   rewriting history.
-- When the document is in the same git repo as the code, changing both in the branch is enough.
 
 In CI for the code repo, with the full history of both repos (`fetch-depth: 0`):
 
@@ -194,8 +197,9 @@ tether docs --config context/tether.config.yaml --repo app --repo-path app=. --b
 
 It exits 1 when a document is not accounted for and 3 when it cannot tell, such as when history is
 missing. If you squash pull requests, keep the trailers in the squashed message. tether shows that the
-document changed, not that it is right: that takes a reviewer. `tether guard` reports a document that
-stops covering code, since that would switch this check off.
+document changed, not that it is right: that takes a reviewer. `tether guard` reports a document in
+the context repo that stops covering code, since that would switch this check off. It does not see a
+document beside the code: there, dropping `covers` shows in the pull request that does it.
 
 ### What a change makes an agent load
 

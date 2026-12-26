@@ -1,12 +1,13 @@
 import { existsSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { matcher } from "./changed.ts";
 import type { Config } from "./config.ts";
 import type { Doc } from "./docs.ts";
 import { exec } from "./verifiers.ts";
 
 /**
- * updated: the document changed too, in the context commit a `Docs-Updated` trailer names (or in the
- * same change, when document and code share a git repo).
+ * updated: the document changed too, in the commit a `Docs-Updated` trailer names (or in the same
+ * branch, when document and code share a git repo).
  * unchanged: every commit to the covered code has a `Docs-Unchanged` reason, on it or on a later commit.
  * missing: neither.
  */
@@ -18,7 +19,9 @@ export interface DriftItem {
   /** Covered files the branch changed. */
   files: string[];
   status: DriftStatus;
-  /** The context commit, the reasons given, or why it is missing. */
+  /** Whether the document is in the same git repo as the code, so one branch can change both. */
+  sameRepo: boolean;
+  /** The commit, the reasons given, or why it is missing. */
   detail: string;
 }
 
@@ -44,17 +47,20 @@ export async function drift(config: Config, docs: Doc[], base: string, onlyRepos
     if (mapped.length === 0) continue;
     try {
       const code = new Git(path, config);
-      const context = new Git(config.root, config);
       const branch = await readBranch(code, base);
-      const together = (await code.top()) === (await context.top());
+      const top = await code.top();
       for (const { doc, globs } of mapped) {
         const files = branch.files.filter(matcher(globs));
         if (files.length === 0) continue;
+        // The document's own folder: it may live in the context repo, beside the code or in a third repo.
+        const path = resolve(config.root, doc.file);
+        const home = new Git(dirname(path), config);
+        const sameRepo = (await home.top()) === top;
         const verdict =
-          together && (await context.lines("diff", "--name-only", "--relative", branch.from, "HEAD")).includes(doc.file)
+          sameRepo && (await home.lines("diff", "--name-only", "--relative", branch.from, "HEAD")).includes(basename(path))
             ? { status: "updated" as const, detail: "changed in the same branch" }
-            : await judge(doc, globs, branch, code, context);
-        result.items.push({ doc: doc.file, repo, files, ...verdict });
+            : await judge(doc, globs, branch, code, home);
+        result.items.push({ doc: doc.file, repo, files, sameRepo, ...verdict });
       }
     } catch (error) {
       result.problems.push({ repo, message: (error as Error).message });
@@ -92,10 +98,10 @@ async function readBranch(git: Git, base: string): Promise<Branch> {
   return { from, files: await git.lines("diff", "--name-only", "--relative", from, "HEAD"), commits };
 }
 
-async function judge(doc: Doc, globs: string[], branch: Branch, code: Git, context: Git): Promise<Pick<DriftItem, "status" | "detail">> {
+async function judge(doc: Doc, globs: string[], branch: Branch, code: Git, home: Git): Promise<Pick<DriftItem, "status" | "detail">> {
   const refused: string[] = [];
   for (const value of new Set(branch.commits.flatMap((c) => c.updated))) {
-    const why = await refuse(value, doc, globs, branch, code, context);
+    const why = await refuse(value, doc, globs, branch, code, home);
     if (!why) return { status: "updated", detail: value };
     refused.push(`Docs-Updated: ${value}: ${why}`);
   }
@@ -114,17 +120,17 @@ async function judge(doc: Doc, globs: string[], branch: Branch, code: Git, conte
 }
 
 /** Why a `Docs-Updated` value does not prove that the document changed for this branch, or undefined when it does. */
-async function refuse(value: string, doc: Doc, globs: string[], branch: Branch, code: Git, context: Git): Promise<string | undefined> {
+async function refuse(value: string, doc: Doc, globs: string[], branch: Branch, code: Git, home: Git): Promise<string | undefined> {
   const id = /^(?:\S+@)?([0-9a-f]{7,40})$/i.exec(value)?.[1];
-  if (!id) return "write it as <context>@<commit>";
-  const commit = await context.maybe("rev-parse", "--verify", "--quiet", `${id}^{commit}`);
-  if (!commit) return "the context repo has no such commit (is it pushed, and the full history fetched?)";
-  if ((await context.maybe("merge-base", "--is-ancestor", commit, "HEAD")) === undefined) return "that commit is not in the context branch checked out here (merge it first)";
-  const touched = await context.lines("show", "--format=", "--diff-merges=first-parent", "--name-only", "--relative", commit, "--");
-  if (!touched.includes(doc.file)) return `that commit does not change ${doc.file}`;
+  if (!id) return "write it as <repo>@<commit>";
+  const commit = await home.maybe("rev-parse", "--verify", "--quiet", `${id}^{commit}`);
+  if (!commit) return "the document's repo has no such commit (is it pushed, and the full history fetched?)";
+  if ((await home.maybe("merge-base", "--is-ancestor", commit, "HEAD")) === undefined) return "that commit is not in the branch checked out in the document's repo (merge it first)";
+  const touched = await home.lines("show", "--format=", "--diff-merges=first-parent", "--name-only", "--relative", commit, "--");
+  if (!touched.includes(basename(doc.file))) return `that commit does not change ${doc.file}`;
   // Otherwise one old edit of the document could vouch for every later change to the code.
   const last = await code.run("log", "-1", "--format=%ct", branch.from, "--", ...globs.map((glob) => `:(glob)${glob}`));
-  const edited = await context.run("show", "-s", "--format=%ct", commit, "--");
+  const edited = await home.run("show", "-s", "--format=%ct", commit, "--");
   if (last && Number(edited) <= Number(last)) return "that commit is older than the last change to this code before the branch";
   return undefined;
 }

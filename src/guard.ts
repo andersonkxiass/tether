@@ -103,9 +103,11 @@ export function guard(base: Side, now: Side): Loss[] {
   }
   const covered = new Set(now.docs.flatMap((doc) => doc.covers.flatMap((c) => c.globs.map((glob) => `${c.repo} ${glob}`))));
   for (const doc of base.docs) {
+    // The base context is a scratch copy, so a document outside it is shown from the real one.
+    const shown = doc.file.startsWith("..") ? relative(now.config.root, resolve(base.config.root, doc.file)) : doc.file;
     for (const { repo, globs } of doc.covers) {
       for (const glob of globs) {
-        if (!covered.has(`${repo} ${glob}`)) losses.push({ kind: "covers", rule: null, message: `no document covers ${glob} in ${repo} any more (${doc.file} did)` });
+        if (!covered.has(`${repo} ${glob}`)) losses.push({ kind: "covers", rule: null, message: `no document covers ${glob} in ${repo} any more (${shown} did)` });
       }
     }
   }

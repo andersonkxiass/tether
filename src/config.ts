@@ -32,6 +32,9 @@ export interface Config {
 
 export class ConfigError extends Error {}
 
+/** A glob for files of a configured repo, wherever --repo-path says it is: {repo:app}/docs/*.md */
+export const REPO_GLOB = /^\{repo:([^}]+)\}\/(.+)$/;
+
 export function findConfig(start: string): string | undefined {
   let dir = resolve(start);
   for (;;) {
@@ -80,6 +83,13 @@ export function loadConfig(options: LoadConfigOptions): Config {
     const eq = override.indexOf("=");
     if (eq <= 0) throw new ConfigError(`--repo-path expects name=path, got "${override}"`);
     repos.set(override.slice(0, eq), resolve(options.cwd, override.slice(eq + 1)));
+  }
+
+  for (const glob of [...result.data.docs, ...result.data.load.always]) {
+    if (!glob.includes("{repo:")) continue;
+    const name = REPO_GLOB.exec(glob)?.[1];
+    if (name === undefined) throw new ConfigError(`${file}: write "${glob}" as {repo:<name>}/<glob>`);
+    if (!repos.has(name)) throw new ConfigError(`${file}: "${glob}" names repo "${name}", which is not in the config`);
   }
 
   return {

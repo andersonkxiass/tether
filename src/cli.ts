@@ -66,7 +66,7 @@ Options:
                           docs: judge the commits since the branch left this ref (required)
                           guard: compare with where the branch left this ref (default HEAD)
   --context-ref <ref>     check: judge with the context repo's rules at this git ref
-  --suggest               map: propose links from ticket keys shared by commits, for a person to review
+  --suggest               map: propose links from commits and ticket keys that documents and code share, for a person to review
   --strict                lint, gaps: a rule with no violating fixture or mutant fails
   --out <file>            index, report: write to a file instead of stdout
   --format <md|json>      report: Markdown (default) or JSON (same as --json)
@@ -382,8 +382,11 @@ function renderMap(map: CodeMap): string {
 }
 
 function renderSuggestions(suggestions: Suggestion[]): string {
-  if (suggestions.length === 0) return "no suggestions: no document shares two ticket keys with a folder it does not cover yet";
-  const lines = suggestions.map((s) => `${s.doc}\n  covers: { ${s.repo}: ["${s.glob}"] }   # ${s.tickets.length} shared: ${s.tickets.slice(0, 5).join(", ")}${s.tickets.length > 5 ? ", ..." : ""}`);
+  if (suggestions.length === 0) return "no suggestions: no document shares two commits or ticket keys with a folder it does not cover yet";
+  const lines = suggestions.map((s) => {
+    const shared = [...s.tickets, ...s.commits.map((id) => id.slice(0, 8))];
+    return `${s.doc}\n  covers: { ${s.repo}: ["${s.glob}"] }   # ${shared.length} shared: ${shared.slice(0, 5).join(", ")}${shared.length > 5 ? ", ..." : ""}`;
+  });
   return `${lines.join("\n")}\n\nguesses from commit history: read the document and the code before adding one`;
 }
 
@@ -393,8 +396,12 @@ function renderDrift({ items, problems, issues }: Drift & { issues: Issue[] }, c
   for (const i of items) {
     lines.push(`${i.status.padEnd(9)} ${i.doc} [${i.repo}] ${i.files.length} file(s) changed`, indent(i.detail, 10));
   }
-  if (items.some((i) => i.status === "missing")) {
-    lines.push("", "update the document in the context repo and add to a commit here:", `  Docs-Updated: ${context}@<commit>`, "or say why it still holds:", "  Docs-Unchanged: <reason>");
+  const missing = items.filter((i) => i.status === "missing");
+  if (missing.length > 0) {
+    lines.push("");
+    if (missing.some((i) => i.sameRepo)) lines.push("change a document that is in the same repo as the code in this branch too");
+    if (missing.some((i) => !i.sameRepo)) lines.push("update a document that is in another repo there, and add to a commit here:", `  Docs-Updated: ${context}@<commit>`);
+    lines.push("or say why it still holds:", "  Docs-Unchanged: <reason>");
   }
   return lines.join("\n") || "no change to code that a document covers";
 }
@@ -410,8 +417,16 @@ function renderBudget(b: Budget): string {
 function renderGuard(losses: Loss[], base: string): string {
   const since = `compared with ${base.slice(0, 12)}`;
   if (losses.length === 0) return `no protection lost, ${since}`;
-  const lines = losses.map((l) => `${l.kind.padEnd(9)} ${l.rule ?? "(context)"}: ${l.message}`);
-  return `${lines.join("\n")}\n\n${losses.length} change(s) may weaken the rules, ${since}: a person should approve them`;
+  // One edit to a file that many rules use is one thing to review, so it is one line.
+  const findings = new Map<string, { loss: Loss; rules: string[] }>();
+  for (const loss of losses) {
+    const key = `${loss.kind} ${loss.message}`;
+    const finding = findings.get(key) ?? { loss, rules: [] };
+    finding.rules.push(loss.rule ?? "(context)");
+    findings.set(key, finding);
+  }
+  const lines = [...findings.values()].map(({ loss, rules }) => `${loss.kind.padEnd(9)} ${rules.join(", ")}: ${loss.message}`);
+  return `${lines.join("\n")}\n\n${lines.length} finding(s) may weaken the rules, ${since}: a person should approve them`;
 }
 
 function renderRatchet(items: RatchetItem[], write: boolean): string {

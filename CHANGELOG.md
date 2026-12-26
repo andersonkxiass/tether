@@ -6,6 +6,23 @@ change between minor versions.
 
 ## Unreleased
 
+### Added
+
+- `docs` and `load.always` take `{repo:<name>}/<glob>`, for documents that live beside the code. It
+  follows `--repo-path`.
+- `docs --json` items have `sameRepo`; `map --suggest --json` items have `commits`.
+
+### Changed
+
+- `map --suggest` also counts commits that changed a document and code together when they share a repo,
+  proposes single files as well as folders, and ranks code that everything touches lower.
+- `guard` prints one line for a finding that affects many rules. Its JSON still has one entry per rule.
+
+### Fixed
+
+- `docs` reported a document as missing when it was changed in the same branch as the code but lived
+  outside the context repo.
+
 ## 0.2.0 - 2026-12-26
 
 ### Added

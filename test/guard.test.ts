@@ -160,6 +160,14 @@ describe("guard", { concurrency: 4 }, () => {
     });
   }
 
+  test("one edit to a file that many rules use is one line of text, and one loss per rule in JSON", () => {
+    const root = contextRepo({ ...FILES, "rules/3.md": ruleOne().replace("id: R-1", "id: R-3") });
+    write(root, { "verifiers/lib.mjs": "export const word = 'x';\n" });
+    assert.deepEqual(losses(root), ["R-1 file changed: verifiers/lib.mjs", "R-3 file changed: verifiers/lib.mjs"]);
+    const text = run(root, "guard").stdout;
+    assert.match(text, /^file +R-1, R-3: changed: verifiers\/lib\.mjs\n\n1 finding\(s\)/);
+  });
+
   test("--base compares with where the branch started, and leaves the checkout and temp folder clean", () => {
     const root = contextRepo();
     git(root, "checkout", "-qb", "work");

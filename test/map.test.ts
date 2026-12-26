@@ -97,8 +97,30 @@ describe("map --suggest", () => {
     const { status, data } = run(context, "map", "--suggest");
     assert.equal(status, 0);
     // Not src (one ticket), not tools (one ticket), and not for pay.md, which already covers the folder.
-    assert.deepEqual(data.suggestions, [{ doc: "docs/auth.md", repo: "app", glob: "src/auth/**", tickets: ["SHOP-1", "SHOP-2"] }]);
+    assert.deepEqual(data.suggestions, [{ doc: "docs/auth.md", repo: "app", glob: "src/auth/**", tickets: ["SHOP-1", "SHOP-2"], commits: [] }]);
     assert.equal(run(context, "check", "--suggest").status, 2);
+  });
+
+  test("a file is proposed instead of the busy folder it is in", () => {
+    const { app, context } = project();
+    write(context, { "tether.config.yaml": `repos: { app: '${app}' }\ndocs: '{repo:app}/guide/*.md'\n` });
+    commit(app, "a", { "guide/auth.md": "1", "src/auth/x.ts": "1" });
+    commit(app, "b", { "guide/auth.md": "2", "src/auth/x.ts": "2" });
+    commit(app, "c", { "src/auth/y.ts": "1" });
+    const found = run(context, "map", "--suggest").data.suggestions.map((s: { glob: string }) => s.glob);
+    assert.deepEqual(found, ["src/auth/x.ts"]);
+  });
+
+  test("documents beside the code: commits that change both count, one ticket once", () => {
+    const { app, context } = project();
+    write(context, { "tether.config.yaml": `repos: { app: '${app}' }\ndocs: '{repo:app}/guide/*.md'\n` });
+    commit(app, "login", { "guide/auth.md": "1", "src/auth/x.ts": "1", "tools/t.ts": "1", "guide/other.md": "1" });
+    commit(app, "logout", { "guide/auth.md": "2", "src/auth/x.ts": "2", "guide/other.md": "2" });
+    commit(app, "SHOP-1 tools", { "guide/other.md": "3", "tools/t.ts": "3" });
+    commit(app, "SHOP-1 tools again", { "guide/other.md": "4", "tools/t.ts": "4" });
+    commit(app, "code alone", { "src/auth/x.ts": "5" });
+    const found = run(context, "map", "--suggest").data.suggestions.map((s: { doc: string; glob: string; tickets: string[]; commits: string[] }) => [s.doc.split("/").at(-1), s.glob, s.tickets.length, s.commits.length]);
+    assert.deepEqual(found, [["auth.md", "src/auth/**", 0, 2], ["other.md", "tools/**", 1, 1], ["other.md", "src/auth/**", 0, 2]]);
   });
 });
 

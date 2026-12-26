@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { relative } from "node:path";
+import { basename, relative } from "node:path";
 import { matcher, watcher } from "./changed.ts";
-import type { Config } from "./config.ts";
+import { REPO_GLOB, type Config } from "./config.ts";
 import { contextFiles, parseFrontmatterSafe, type Issue, type Rule } from "./registry.ts";
 import { docSchema, formatZodIssues } from "./schema.ts";
 import { exec } from "./verifiers.ts";
@@ -23,6 +23,12 @@ export interface Docs {
 export async function loadDocs(config: Config): Promise<Docs> {
   const docs: Doc[] = [];
   const issues: Issue[] = [];
+  // Without this, documents in a repo that is not checked out would vanish and their code would pass.
+  for (const glob of config.docs) {
+    const repo = REPO_GLOB.exec(glob)?.[1];
+    if (repo === undefined || existsSync(config.repos.get(repo)!)) continue;
+    issues.push({ severity: "error", file: basename(config.file), message: `docs "${glob}": repo path not found: ${config.repos.get(repo)}` });
+  }
   for (const path of await contextFiles(config, config.docs)) {
     const file = relative(config.root, path);
     const text = await readFile(path, "utf8");

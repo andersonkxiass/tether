@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, test } from "node:test";
 import { cli, context, write } from "./helpers.ts";
 
@@ -71,7 +71,7 @@ describe("docs", { concurrency: 4 }, () => {
     const cases: Array<[string, RegExp]> = [
       [`ctx@${other}`, /does not change docs\/pay\.md/],
       ["ctx@deadbeefdead", /no such commit/],
-      [`ctx@${unmerged}`, /not in the context branch/],
+      [`ctx@${unmerged}`, /not in the branch checked out/],
       [`ctx@${oldDoc}`, /older than the last change/],
       ["yes", /write it as/],
       ["ctx@main", /write it as/],
@@ -135,6 +135,45 @@ describe("docs", { concurrency: 4 }, () => {
     assert.deepEqual(docs(join(root, "ctx")).status, ["missing"]);
     commit(root, "doc", { "ctx/docs/pay.md": `${PAY}new\n` });
     assert.deepEqual(docs(join(root, "ctx")).status, ["updated"]);
+  });
+
+  test("a document beside the code, in a context repo of its own", () => {
+    const { app, ctx } = pair();
+    git(app, "checkout", "-q", "main");
+    commit(app, "app docs", { "docs/pay.md": PAY });
+    git(app, "checkout", "-q", "-B", "work");
+    for (const glob of ["'{repo:app}/docs/*.md'", `../${basename(app)}/docs/*.md`]) {
+      write(ctx, { "tether.config.yaml": `repos: { app: '${app}' }\ndocs: ${glob}\n` });
+      git(app, "reset", "-q", "--hard", "main");
+      const code = commit(app, "code", { "src/pay/a.ts": "2" });
+      let result = docs(ctx);
+      assert.deepEqual([result.exit, result.status, result.items[0].sameRepo], [1, ["missing"], true], glob);
+      const text = spawnSync(process.execPath, [cli, "docs", "--base", "main"], { cwd: ctx, encoding: "utf8" }).stdout;
+      assert.match(text, /in this branch too/);
+      assert.doesNotMatch(text, /Docs-Updated/);
+      git(app, "commit", "--amend", "-qm", `code\n\nDocs-Updated: app@${code}`);
+      assert.equal(docs(ctx).exit, 1, "a commit that is not in the branch");
+      commit(app, "doc", { "docs/pay.md": `${PAY}new\n` });
+      result = docs(ctx);
+      assert.deepEqual([result.exit, result.status], [0, ["updated"]], glob);
+    }
+  });
+
+  test("{repo:name} follows --repo-path, and a missing repo or unknown name does not pass", () => {
+    const { app, ctx } = pair();
+    git(app, "checkout", "-q", "main");
+    commit(app, "app docs", { "docs/pay.md": PAY });
+    git(app, "checkout", "-q", "-B", "work");
+    commit(app, "code and doc", { "src/pay/a.ts": "2", "docs/pay.md": `${PAY}new\n` });
+    write(ctx, { "tether.config.yaml": "repos: { app: ../gone }\ndocs: '{repo:app}/docs/*.md'\n" });
+    assert.deepEqual(docs(ctx, "--base", "main", "--repo-path", `app=${app}`).status, ["updated"]);
+    const missing = docs(ctx);
+    assert.equal(missing.exit, 1);
+    assert.match(missing.issues[0].message, /repo path not found/);
+    write(ctx, { "tether.config.yaml": `repos: { app: '${app}' }\ndocs: '{repo:nope}/docs/*.md'\n` });
+    assert.equal(docs(ctx).exit, 2);
+    write(ctx, { "tether.config.yaml": `repos: { app: '${app}' }\ndocs: 'x/{repo:app}/*.md'\n` });
+    assert.equal(docs(ctx).exit, 2);
   });
 
   test("what cannot be judged never passes", () => {

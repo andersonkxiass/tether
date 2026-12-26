@@ -1,7 +1,7 @@
 import { glob, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { parse } from "yaml";
-import type { Config } from "./config.ts";
+import { REPO_GLOB, type Config } from "./config.ts";
 import { formatZodIssues, ruleSchema, type RuleData } from "./schema.ts";
 
 export interface Rule extends RuleData {
@@ -33,11 +33,13 @@ export function parseFrontmatter(text: string): { data: unknown; body: string } 
   return { data: parse(match[1]!), body: match[2]! };
 }
 
-/** Absolute paths of the context files that match any of the globs, sorted. */
+/** Absolute paths of the files that match any of the globs, sorted. Globs start at the context root, or at a repo with `{repo:<name>}/`. */
 export async function contextFiles(config: Config, globs: string[]): Promise<string[]> {
   const files = new Set<string>();
   for (const pattern of globs) {
-    for await (const entry of glob(pattern, { cwd: config.root })) files.add(resolve(config.root, entry));
+    const [, repo, inRepo] = REPO_GLOB.exec(pattern) ?? [];
+    const cwd = repo === undefined ? config.root : config.repos.get(repo)!;
+    for await (const entry of glob(inRepo ?? pattern, { cwd })) files.add(resolve(cwd, entry));
   }
   return [...files].sort();
 }
