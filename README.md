@@ -1,36 +1,93 @@
 # tether
 
+**Mutation testing for your engineering rules.**
+
+Your tests are green. Which of your rules would they actually notice you breaking?
+
+You write rules for people and coding agents: "every refund is audited", "fees follow the fee table".
+tether ties each rule to a check, such as a test, a Semgrep rule or a script. Then it runs that check on
+code that breaks the rule on purpose, and tells you whether the check noticed.
+
 > **Preview.** Early and changing: the config, rule format and CLI may break between 0.x versions.
 > Not on npm yet; run it from a clone of a [release](https://github.com/andersonkxiass/tether/releases) (Node 22.18+). Feedback and issues are welcome.
 
-Ties the rules written in a context repo to deterministic verifiers, and measures what those
-verifiers actually catch.
+## A check that misses
+
+[examples/context-payments](examples/context-payments) has a rule, PAY-001: every payment handler records
+an audit entry. Its check catches a handler with no `audit()` call. Now give it one more handler that
+breaks the rule, with the call commented out:
+
+```ts
+export async function handlePayout(req: { amountCents: number }) {
+  // audit("payout", { amount: req.amountCents });
+  return { paid: req.amountCents };
+}
+```
+
+```
+$ tether gaps --rule PAY-001
+GAP  PAY-001 Every payment handler records an audit entry
+       ✓ fixtures/pay-001/violating: violation
+       ✗ fixtures/pay-001/violating-commented-out: pass  <- expected violation
+       ✓ fixtures/pay-001/conforming: pass
+
+1 gap
+```
+
+The check only looks for the text `audit(`, so it passes code that audits nothing. `tether gaps` finds
+that before you rely on the check. Broken code can be a small folder like this one, or a patch that
+tether applies to a scratch clone of your repo; the original is never changed.
+
+## Getting started
+
+Install from a clone (Node 22.18+, Linux or macOS):
+
+```sh
+git clone https://github.com/andersonkxiass/tether.git
+cd tether
+npm install && npm run build
+npm link                   # puts `tether` on your PATH
+```
+
+Then, in the folder that holds your code repos:
+
+```sh
+tether init my-context     # config, an example rule, its verifier, two fixtures
+cd my-context
+tether lint                # the rule is well formed
+tether gaps                # its verifier catches the violating fixture, passes the other
+```
+
+Point `repos` in `tether.config.yaml` at your code, run `tether check`, and replace the example with
+[rules of your own](#a-rule).
+
+## How it works
 
 A rule written only in prose is a suggestion: agents follow it most of the time, and nobody knows
-when the code stopped matching it. tether makes each rule name the check that enforces it, runs
-those checks against the code repos, and proves each check against known-bad and known-good
-examples.
+when the code stopped matching it. In tether, rules live in a *context repo*, which can cover several
+code repos. Each rule names the check that enforces it, its *verifier*. tether runs the verifiers
+against the code repos, and proves each one against known-bad and known-good examples.
+
+**Principle: agents propose, deterministic tools judge.** An agent may write a rule, a verifier,
+a fixture or a spec update. Only a verifier that runs decides whether the code complies.
 
 The approach follows the idea behind [TanStack Oracles](https://tanstack.com/oracles): keep a
 simple, independent model of the intended behavior, check real code against it, and test the
 checks themselves by feeding them deliberate faults. tether applies that to a whole context repo
 and lets each rule use the right tool: Semgrep, a test, a model-based oracle, or a script.
 
-**Principle: agents propose, deterministic tools judge.** An agent may write a rule, a verifier,
-a fixture or a spec update. Only a verifier that runs decides whether the code complies.
-
 ## Commands
 
 | Command | What it answers | Exit 1 when |
 |---|---|---|
+| `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
+| `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
+| `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
 | `tether init [dir]` | Starts a context repo: config, one rule, its verifier and fixtures | — |
 | `tether lint` | Is the registry well formed? (schema, ids, scopes, refs, review dates) | any error |
 | `tether coverage` | How much of the active policy is enforced, and how much is proven? (runs `gaps`) | registry errors |
-| `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
-| `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
 | `tether report` | How consistent is the code with the rules? One page, for people | registry errors |
-| `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
 | `tether map` | Which documents describe which code, and what does nothing cover? | a document maps to code that is not there |
 | `tether docs` | Did the code change without the document that describes it? | a document is not accounted for |
 | `tether budget` | How many tokens of context does the current change make an agent load? | over `load.maxTokens` |
@@ -209,18 +266,6 @@ load:
   always: [AGENTS.md]     # context files every session loads
   maxTokens: 20000        # optional: budget exits 1 above this
 ```
-
-## Getting started
-
-```sh
-tether init my-context     # config, an example rule, its verifier, two fixtures
-cd my-context
-tether lint                # the rule is well formed
-tether gaps                # its verifier catches the violating fixture, passes the other
-```
-
-Then point `repos` in `tether.config.yaml` at your code, run `tether check`, and replace the
-example with rules of your own.
 
 ## Which context a check used
 
