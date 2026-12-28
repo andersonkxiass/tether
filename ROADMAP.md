@@ -6,7 +6,20 @@ What is on the radar for tether, in the order we expect to do it. There are no d
 
 Disagree with the order, or missing something? Open an issue.
 
-## Now: documents that keep up with the code
+## Now: gaps you can trust
+
+From running `gaps` on a real monorepo whose own tests were the verifiers. Half of the faults a rule's
+verifier missed were caught by another test or model in the same repo.
+
+- **Check a miss against a wider suite.** A rule names a second, slower command, such as the full test
+  suite. `gaps` runs it only on the mutants its verifier missed, and reports "caught elsewhere" apart
+  from "nothing caught it". The first asks for a better verifier; the second is an unprotected rule.
+- **Run `gaps` in parallel.** Rules run one at a time today. Give each worker its own clones, with a
+  limit on how many run at once, since verifiers can be heavy.
+- **Accept a mutant that cannot happen.** Mark it as unreachable, with a reason. Reports still list it,
+  and `guard` reports a new mark, so it cannot be used to hide a gap.
+
+## Next: documents that keep up with the code
 
 - **Sample the trailers.** List a random sample of `Docs-Unchanged` commits for a person to check.
   Many false reasons mean the trailer is being pasted by habit, or the map is too wide.
@@ -20,6 +33,9 @@ Disagree with the order, or missing something? Open an issue.
   or code change for a person to review.
 - **Draft rules from existing checks.** `init` reads package scripts and CI steps and writes `draft`
   rules for a person to complete.
+- **Exceptions that expire.** Let a known violation stand for a while, with a reason, an owner and an
+  end date. `check` and `report` show it as an exception, never as a pass; after the end date it is a
+  violation again. `guard` reports a new, wider or extended one.
 - **Why a rule exists.** Record the model version that made a rule necessary, so old rules can be
   tried again without it.
 - **HTML report.**
