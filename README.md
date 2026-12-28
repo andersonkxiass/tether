@@ -9,7 +9,7 @@ tether ties each rule to a check, such as a test, a Semgrep rule or a script. Th
 code that breaks the rule on purpose, and tells you whether the check noticed.
 
 > **Preview.** Early and changing: the config, rule format and CLI may break between 0.x versions.
-> Not on npm yet; run it from a clone of a [release](https://github.com/andersonkxiass/tether/releases) (Node 22.18+). Feedback and issues are welcome.
+> Feedback and issues are welcome.
 
 ## A check that misses
 
@@ -40,13 +40,10 @@ tether applies to a scratch clone of your repo; the original is never changed.
 
 ## Getting started
 
-Install from a clone (Node 22.18+, Linux or macOS):
+Install it (Node 22.18+, Linux or macOS):
 
 ```sh
-git clone https://github.com/andersonkxiass/tether.git
-cd tether
-npm install && npm run build
-npm link                   # puts `tether` on your PATH
+npm install -g @andersonk/tether     # the command is `tether`
 ```
 
 Then, in the folder that holds your code repos:

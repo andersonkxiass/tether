@@ -26,7 +26,6 @@ verifier missed were caught by another test or model in the same repo.
 
 ## Later
 
-- **npm package**, so tether runs without a clone.
 - **Generated mutants** (Stryker, PIT, mutmut) next to hand-written ones.
 - **More verifier kinds**: ast-grep, Conftest, ArchUnit, test runners with a rule filter.
 - **Drift proposals**, outside the core: when a verifier fails, an agent drafts the matching rule

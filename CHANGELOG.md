@@ -6,6 +6,13 @@ change between minor versions.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-28
+
+### Added
+
+- tether is on npm as [`@andersonk/tether`](https://www.npmjs.com/package/@andersonk/tether). The command
+  is still `tether`.
+
 ## 0.2.1 - 2026-12-26
 
 ### Added

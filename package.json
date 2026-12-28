@@ -1,20 +1,40 @@
 {
-  "name": "tether-cli",
-  "version": "0.2.1",
-  "private": true,
-  "description": "Ties context-repo rules to deterministic verifiers and measures what those verifiers actually catch.",
+  "name": "@andersonk/tether",
+  "version": "0.3.0",
+  "description": "Mutation testing for your engineering rules: breaks each rule on purpose and tells you whether its check noticed.",
+  "keywords": [
+    "mutation-testing",
+    "rules",
+    "guardrails",
+    "ai-agents",
+    "code-quality",
+    "static-analysis",
+    "semgrep",
+    "cli"
+  ],
+  "homepage": "https://github.com/andersonkxiass/tether#readme",
+  "bugs": "https://github.com/andersonkxiass/tether/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andersonkxiass/tether.git"
+  },
   "type": "module",
   "bin": {
     "tether": "dist/cli.js"
   },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
     "tether": "node src/cli.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "yaml": "^2.8.0",
@@ -24,5 +44,8 @@
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  }
 }
