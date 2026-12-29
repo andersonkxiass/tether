@@ -162,11 +162,21 @@ the branch started and exits 1 when protection may have been lost:
 tether guard --base origin/main     # needs the full history in CI (fetch-depth: 0)
 ```
 
-It reports a rule that was removed, deactivated or narrowed; a changed verifier definition; a fixture
-or mutant removed or edited; an `expect` dropped or changed; a ratchet baseline that went up; code that
-no document covers any more; and a change to any file the verifier is made of. It finds those files by following the paths written in the command and in the files it names,
-such as `verifiers/x.mjs` and the `../models/y.json` it reads. A path that is built at run time is
-not found, so list those files, and the workflow that runs tether, in the config:
+It reports:
+
+- a rule that was removed, deactivated or narrowed, and a changed verifier definition
+- a fixture or mutant removed or edited, and an `expect` dropped or changed
+- a ratchet baseline that went up
+- code that no document covers any more
+- a [decision](#assumptions-behind-a-decision) that was removed, put back to draft, or superseded with
+  nothing in force in its place
+- an assumption that was removed or is measured another way, a looser `holds`, any change to `needs`, and a
+  later `judge_from` or `review_by`. It names the number whose bound changed, not the bound
+- a change to any file that a verifier or a measure is made of
+
+It finds those files by following the paths written in the command and in the files it names, such as
+`verifiers/x.mjs` and the `../models/y.json` it reads. A path that is built at run time is not found, so
+list those files, and the workflow that runs tether, in the config:
 
 ```yaml
 protect: ["models/**", ".github/**"]
@@ -311,8 +321,12 @@ adds the claim, the numbers and what the measure printed. Keep it out of CI, exp
 customer rows, keep `data` out of git, and never copy fixtures from production.
 
 `requires` and `available_if` work as they do for a verifier, except that `available_if` is only for the real
-data: use it to refuse an export that is too old. `guard` does not read decisions yet, so list them, the
-measures and their fixtures under `protect`.
+data: use it to refuse an export that is too old.
+
+The easy way to make a broken assumption go away is to lower its threshold, so run `tether guard` on pull
+requests: it reports that, and any change to the measure or its fixtures. A new claim is prose to `guard`,
+and is not reported. Keep decisions in the context repo: `guard` compares only that, so a change to one that
+`decisions` finds in a code repo is not reported.
 
 ## Which context a check used
 

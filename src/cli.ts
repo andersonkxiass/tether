@@ -48,7 +48,7 @@ Commands:
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
   report      One page for people: coverage, violations, gaps, ratchets, overdue reviews
   assumptions Do the assumptions behind accepted decisions still hold? For a schedule, not for commits
-  guard       List what made the context weaker than at --base: rules, verifiers, fixtures, baselines
+  guard       List what made the context weaker than at --base: rules, verifiers, fixtures, baselines, decisions
   map         Which documents describe which code, and the code that no document or rule covers
   docs        Did the code change without the document that describes it? (needs --base)
   budget      Estimate the tokens an agent loads for the current change
@@ -338,8 +338,8 @@ async function main(argv: string[]): Promise<number> {
       }
       cleanups.push(base.dispose);
       const losses = guard(
-        { config: base.config, registry: await loadRegistry(base.config), docs: (await loadDocs(base.config)).docs },
-        { config, registry, docs: (await loadDocs(config)).docs },
+        { config: base.config, registry: await loadRegistry(base.config), docs: (await loadDocs(base.config)).docs, decisions: await loadDecisions(base.config) },
+        { config, registry, docs: (await loadDocs(config)).docs, decisions: await loadDecisions(config) },
       );
       out({ base: base.commit, losses }, () => renderGuard(losses, base.commit));
       return losses.length > 0 ? EXIT.findings : EXIT.ok;
@@ -470,11 +470,11 @@ function renderGuard(losses: Loss[], base: string): string {
   for (const loss of losses) {
     const key = `${loss.kind} ${loss.message}`;
     const finding = findings.get(key) ?? { loss, rules: [] };
-    finding.rules.push(loss.rule ?? "(context)");
+    finding.rules.push(loss.rule ?? loss.decision ?? "(context)");
     findings.set(key, finding);
   }
-  const lines = [...findings.values()].map(({ loss, rules }) => `${loss.kind.padEnd(9)} ${rules.join(", ")}: ${loss.message}`);
-  return `${lines.join("\n")}\n\n${lines.length} finding(s) may weaken the rules, ${since}: a person should approve them`;
+  const lines = [...findings.values()].map(({ loss, rules }) => `${loss.kind.padEnd(10)} ${rules.join(", ")}: ${loss.message}`);
+  return `${lines.join("\n")}\n\n${lines.length} finding(s) may weaken the context, ${since}: a person should approve them`;
 }
 
 function renderRatchet(items: RatchetItem[], write: boolean): string {

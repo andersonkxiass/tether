@@ -23,8 +23,8 @@ verifier missed were caught by another test or model in the same repo.
 
 - **Sample the trailers.** List a random sample of `Docs-Unchanged` commits for a person to check.
   Many false reasons mean the trailer is being pasted by habit, or the map is too wide.
-- **Assumptions, step 2.** `guard` reports a looser threshold, a later date and a removed assumption; then
-  tickets in docket and a table in `report`. See the [design](docs/design/assumptions.md).
+- **Assumptions, step 3.** Tickets in docket for a broken or overdue assumption, then a table in `report`.
+  See the [design](docs/design/assumptions.md).
 
 ## Later
 

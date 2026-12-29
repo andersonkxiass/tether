@@ -1,6 +1,6 @@
 # Design: assumptions behind a decision
 
-Status: step 1 is built (schema, `lint`, `tether assumptions`). `guard`, `report` and docket are not.
+Status: steps 1 and 2 are built (schema, `lint`, `tether assumptions`, `guard`). `report` and docket are not.
 
 ## The problem
 
@@ -30,7 +30,7 @@ id: DEC-001
 title: Retry failed card charges every night, up to 3 times
 owner: team-payments
 status: accepted              # draft | accepted | superseded
-decided: 2027-01-15
+decided: 2026-12-15
 assumptions:
   - id: recovery-rate
     claim: Retrying recovers at least one failed charge in five
@@ -140,9 +140,11 @@ There is no "ignore" switch.
   warning, or an error with `--strict`; an accepted decision with no assumptions is a warning. An overdue
   assumption is reported by `assumptions`, not by `lint`, which runs on pull requests.
 - **`guard`**: reports a decision or assumption that was removed, a decision that went back to draft or was
-  superseded without `replaced_by`, a looser `holds`, a stricter `needs`, a later `judge_from` or
-  `review_by`, a changed `measure` or `data`, and any change to the fixtures or to the files the measure
-  is made of.
+  superseded with nothing in force in its place (no replacement, a draft, or one with no assumptions), a
+  looser `holds`, any change to `needs`, a later `judge_from` or `review_by`, a changed `measure`, `data`
+  or `how`, and any change to the fixtures or to the files the measure is made of. `needs` counts both
+  ways: more data puts the verdict off, less gives one on thin evidence. It names the number, not the
+  bound, which can be private. A claim is prose and is not reported.
 - **`report`**: a "Decisions" table with id, assumption, outcome, owner and review date.
 - **docket**: reads `tether assumptions --json` and opens `<context>:DEC-001/recovery-rate` for `broken` and
   `overdue`. It closes the ticket on `holds`, on `manual` after a new review date, or when the decision is
@@ -164,8 +166,7 @@ will look at them.
 ## Order of work
 
 1. Schema, `lint` and `tether assumptions`, with DEC-001 in `examples/context-payments`.
-2. `guard`. Until then, list `decisions/**`, the measures and their fixtures under `protect`: `guard` then
-   reports any change to them, but not whether it made a threshold looser.
+2. `guard`, so that a threshold cannot be loosened without a person being told.
 3. docket tickets, then `report`.
 
 Stop after step 2 if real use shows no assumption that changed what someone did.

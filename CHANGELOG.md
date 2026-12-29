@@ -11,6 +11,8 @@ change between minor versions.
 - `tether assumptions` checks whether the assumptions behind accepted decisions still hold. It runs each
   measure on fixtures first, and leaves measured values out of its output unless `--show-values` is given.
 - `decisions` in the config names the decision documents, and `lint` checks them. Without it nothing changes.
+- `guard` reports a decision that lost its force, an assumption that was removed or is measured another way,
+  a looser threshold and a later date. In `--json` such a loss has `rule: null` and a `decision` field.
 
 ## 0.3.1 - 2026-12-29
 

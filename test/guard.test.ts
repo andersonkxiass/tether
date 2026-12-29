@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { loadConfig } from "../src/config.ts";
+import { loadDecisions } from "../src/decisions.ts";
+import { loadDocs } from "../src/docs.ts";
+import { guard } from "../src/guard.ts";
+import { loadRegistry } from "../src/registry.ts";
 
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), "../src/cli.ts");
 const temps: string[] = [];
@@ -84,9 +89,9 @@ function contextRepo(files: Files = FILES): string {
 function losses(root: string, ...args: string[]): string[] {
   const result = run(root, "guard", "--json", ...args);
   assert.notEqual(result.stdout, "", result.stderr);
-  const found = JSON.parse(result.stdout).losses as Array<{ rule: string | null; kind: string; message: string }>;
+  const found = JSON.parse(result.stdout).losses as Array<{ rule: string | null; decision?: string; kind: string; message: string }>;
   assert.equal(result.status, found.length > 0 ? 1 : 0);
-  return found.map((l) => `${l.rule} ${l.kind} ${l.message}`).sort();
+  return found.map((l) => `${l.rule ?? l.decision ?? null} ${l.kind} ${l.message}`).sort();
 }
 
 describe("guard", { concurrency: 4 }, () => {
@@ -197,6 +202,165 @@ describe("guard", { concurrency: 4 }, () => {
     temps.push(plain);
     write(plain, FILES);
     assert.equal(run(plain, "guard").status, 2);
+  });
+});
+
+const decision = (extra = "") => `---
+id: DEC-1
+title: secret-title
+owner: t
+status: accepted
+assumptions:
+  - id: rate
+    claim: secret-claim
+    measure: node measures/rate.mjs {target}
+    data: data/rate
+    needs: { n: { min: 4711 } }
+    holds: { pct: { min: 4712 }, days: { max: 4713 } }
+    judge_from: 2027-03-01
+    review_by: 2027-06-30
+    fixtures: { broken: fixtures/rate/broken, holding: fixtures/rate/holding }
+  - id: ask
+    claim: secret-claim
+    how: ask support
+    review_by: 2027-04-30
+${extra}---
+Why.
+`;
+const other = (id: string, status: string, rest = "assumptions: [{ id: a, claim: c, how: h, review_by: 2027-01-01 }]") =>
+  `---\nid: ${id}\ntitle: t\nowner: t\nstatus: ${status}\n${rest}\n---\n`;
+const DECISIONS: Files = {
+  "tether.config.yaml": "decisions: decisions/*.md\n",
+  "decisions/1.md": decision(),
+  "decisions/9.md": other("DEC-9", "draft"),
+  "measures/rate.mjs": 'import "./lib.mjs";\n',
+  "measures/lib.mjs": "1;\n",
+  "fixtures/rate/broken/t.json": "{}",
+  "fixtures/rate/holding/t.json": "{}",
+  "data/rate/t.json": "{}",
+};
+
+describe("guard: decisions", () => {
+  /** In process and without git, which the tests above cover: a run of the CLI per case is slow. */
+  const side = async (files: Files) => {
+    const root = mkdtempSync(join(tmpdir(), "tether-guard-"));
+    temps.push(root);
+    write(root, Object.fromEntries(Object.entries(files).filter(([, text]) => text !== null)));
+    const config = loadConfig({ cwd: root });
+    return { config, registry: await loadRegistry(config), docs: (await loadDocs(config)).docs, decisions: await loadDecisions(config) };
+  };
+  const swap = (...pairs: Array<[string, string]>): Files => {
+    let text = decision();
+    for (const [from, to] of pairs) {
+      assert.ok(text.includes(from), from);
+      text = text.replace(from, to);
+    }
+    return { "decisions/1.md": text };
+  };
+  const superseded = (by: string) => swap(["status: accepted", `status: superseded${by && `\nreplaced_by: ${by}`}`]);
+  const cases: Array<[string, Files, string[]]> = [
+    [
+      "stricter bounds, earlier dates, claims, prose, data, drafts, additions and a moved file are fine",
+      {
+        "decisions/1.md": null,
+        "decisions/moved.md": swap(
+          ["min: 4712", "min: 5000, max: 9000"],
+          ["max: 4713 }", "max: 9 }, extra: { min: 1 }"],
+          ["2027-03-01", "2027-02-01"],
+          ["2027-06-30", "2027-06-01"],
+          ["secret-claim", "another"],
+          ["Why.", "Because."],
+        )["decisions/1.md"]!,
+        "decisions/9.md": null,
+        "decisions/10.md": other("DEC-10", "accepted"),
+        "data/rate/t.json": '{ "new": 1 }',
+      },
+      [],
+    ],
+    ["removed", { "decisions/1.md": null }, ["DEC-1 decision the decision was removed, or the config no longer finds it"]],
+    ["dropped from the config", { "tether.config.yaml": "repos: {}\n" }, ["DEC-1 decision the decision was removed, or the config no longer finds it"]],
+    ["made invalid", swap(["claim: secret-claim", "clam: x"]), ["DEC-1 decision tether can no longer read a decision in decisions/1.md"]],
+    ["without its assumptions field", { "decisions/1.md": "---\nid: DEC-1\n---\n" }, ["DEC-1 decision tether can no longer read a decision in decisions/1.md"]],
+    ["back to draft", swap(["status: accepted", "status: draft"]), ["DEC-1 decision status went from accepted to draft"]],
+    ["superseded by nothing", superseded(""), ["DEC-1 decision superseded, but no decision replaces it"]],
+    ["superseded by itself", superseded("DEC-1"), ["DEC-1 decision superseded by DEC-1, which is not another decision"]],
+    ["superseded by a draft", superseded("DEC-9"), ["DEC-1 decision superseded by DEC-9, which is still a draft"]],
+    [
+      "superseded by one with no assumptions",
+      { ...superseded("DEC-2"), "decisions/2.md": other("DEC-2", "accepted", "assumptions: []") },
+      ["DEC-1 decision superseded by DEC-2, which has no assumptions"],
+    ],
+    [
+      "superseded, through a chain that ends in an accepted decision",
+      { ...superseded("DEC-2"), "decisions/2.md": other("DEC-2", "superseded", "replaced_by: DEC-3\nassumptions: []"), "decisions/3.md": other("DEC-3", "accepted") },
+      [],
+    ],
+    [
+      "superseded in a circle",
+      { ...superseded("DEC-2"), "decisions/2.md": other("DEC-2", "superseded", "replaced_by: DEC-1\nassumptions: []") },
+      ["DEC-1 decision superseded by DEC-1, which is not another decision"],
+    ],
+    [
+      "bounds and dates loosened",
+      swap(["min: 4711", "min: 9"], ["min: 4712", "min: 4711"], ["max: 4713", "max: 4714"], ["2027-03-01", "2027-03-02"], ["2027-06-30", "2027-07-01"], ["2027-04-30", "2028-04-30"]),
+      [
+        "DEC-1/ask review review_by moved from 2027-04-30 to 2028-04-30",
+        "DEC-1/rate review judge_from moved from 2027-03-01 to 2027-03-02",
+        "DEC-1/rate review review_by moved from 2027-06-30 to 2027-07-01",
+        "DEC-1/rate threshold holds accepts a higher days",
+        "DEC-1/rate threshold holds accepts a lower pct",
+        "DEC-1/rate threshold needs changed for n",
+      ],
+    ],
+    [
+      "a bound swapped for the other side, and a number dropped",
+      swap(["{ pct: { min: 4712 }, days: { max: 4713 } }", "{ pct: { max: 4712 } }"], ["needs: { n: { min: 4711 } }", "needs: { m: { min: 1 } }"]),
+      ["DEC-1/rate threshold holds accepts a lower pct", "DEC-1/rate threshold holds no longer looks at days", "DEC-1/rate threshold needs changed for m", "DEC-1/rate threshold needs changed for n"],
+    ],
+    ["an assumption renamed", swap(["id: rate", "id: rates"]), ["DEC-1/rate assumption the assumption was removed"]],
+    [
+      "measured another way",
+      swap(["rate.mjs {target}", "rate.mjs {target} --x\n    available_if: 'true'"], ["data: data/rate", "data: data/other"], ["how: ask support", "how: guess"]),
+      ["DEC-1/ask measure how changed", "DEC-1/rate measure available_if changed", "DEC-1/rate measure data changed", "DEC-1/rate measure measure changed"],
+    ],
+    [
+      "left to a person",
+      { "decisions/1.md": decision().replace(/    measure: [^]*?    review_by/, "    how: look\n    review_by").replace(/    fixtures: .*\n/, "") },
+      ["DEC-1/rate measure no longer measured: left to a person"],
+    ],
+    [
+      "the files behind it: the measure, what it imports, and fixtures",
+      { "measures/lib.mjs": "2;\n", "measures/rate.mjs": null, "fixtures/rate/broken/t.json": "[]", "fixtures/rate/holding/u.json": "{}" },
+      [
+        "DEC-1/rate file changed: fixtures/rate/broken/t.json",
+        "DEC-1/rate file changed: measures/lib.mjs",
+        "DEC-1/rate file deleted: measures/rate.mjs",
+        "DEC-1/rate fixture file added to the holding fixture: fixtures/rate/holding/u.json",
+      ],
+    ],
+    ["a fixture dropped", swap(["broken: fixtures/rate/broken, ", ""]), ["DEC-1/rate fixture broken fixture no longer listed: fixtures/rate/broken"]],
+  ];
+  for (const [name, change, expected] of cases) {
+    test(name, async () => {
+      const found = guard(await side(DECISIONS), await side({ ...DECISIONS, ...change }));
+      assert.deepEqual(found.map((l) => `${l.decision} ${l.kind} ${l.message}`).sort(), expected);
+      assert.ok(found.every((l) => l.rule === null));
+      // Thresholds, titles and claims can be private, and guard runs in CI.
+      assert.doesNotMatch(JSON.stringify(found), /471\d|secret/);
+    });
+  }
+
+  test("a base from before decisions has nothing to lose", async () => {
+    assert.deepEqual(guard(await side({ "tether.config.yaml": "repos: {}\n" }), await side(DECISIONS)), []);
+  });
+
+  test("the command names the decision, in text and JSON", () => {
+    const root = contextRepo(DECISIONS);
+    write(root, swap(["min: 4712", "min: 1"]));
+    assert.deepEqual(losses(root), ["DEC-1/rate threshold holds accepts a lower pct"]);
+    const { status, stdout } = run(root, "guard");
+    assert.equal(status, 1);
+    assert.match(stdout, /^threshold +DEC-1\/rate: holds accepts a lower pct\n\n1 finding\(s\)/);
   });
 });
 

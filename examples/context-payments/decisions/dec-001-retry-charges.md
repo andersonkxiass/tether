@@ -3,7 +3,7 @@ id: DEC-001
 title: Retry failed card charges every night, up to 3 times
 owner: team-payments
 status: accepted
-decided: 2027-01-15
+decided: 2026-12-15
 assumptions:
   - id: recovery-rate
     claim: Retrying recovers at least one failed charge in five

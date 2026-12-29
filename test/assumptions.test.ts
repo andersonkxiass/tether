@@ -74,6 +74,8 @@ async function lintOf(root: string, strict = false) {
   return lintDecisions(config, await loadDecisions(config), strict).map((i) => `${i.severity} ${i.message}`);
 }
 
+/** For runs of the CLI, which use the real clock: not overdue for a long time. */
+const live = (setup: Setup = {}) => context({ ...setup, fields: { review_by: "2099-01-01", ...setup.fields } });
 const run = (root: string, ...args: string[]) => spawnSync("node", [cli, ...args], { cwd: root, encoding: "utf8" });
 
 describe("assumptions: outcomes", { concurrency: true }, () => {
@@ -157,7 +159,7 @@ describe("assumptions: private values", { concurrency: true }, () => {
 
   test("measured values, claims and titles are in neither text nor JSON unless asked for", () => {
     for (const data of ['{"n":31337,"pct":1}', '{"n":31337,"pct":90}', '{"n":0.31337,"pct":1}', '{"n":500,"secret-key":31337}']) {
-      const root = context({ data });
+      const root = live({ data });
       for (const args of [["assumptions"], ["assumptions", "--json"]]) {
         const { stdout, stderr } = run(root, ...args);
         assert.match(stdout, /DEC-1\/rate/);
@@ -168,7 +170,7 @@ describe("assumptions: private values", { concurrency: true }, () => {
   });
 
   test("what a failing measure prints is withheld", () => {
-    const failing = (body: string) => context({ fields: { measure: "sh m.sh {target}" }, files: { "m.sh": `case "$1" in *data.json) ${body};; *) cat "$1";; esac\n` } });
+    const failing = (body: string) => live({ fields: { measure: "sh m.sh {target}" }, files: { "m.sh": `case "$1" in *data.json) ${body};; *) cat "$1";; esac\n` } });
     for (const body of ["echo postgres://u:hunter2@db; exit 2", "echo '{\"hunter2\": -1}'", "echo hunter2"]) {
       const root = failing(body);
       for (const args of [["assumptions"], ["assumptions", "--json"]]) {
@@ -183,30 +185,30 @@ describe("assumptions: private values", { concurrency: true }, () => {
 
 describe("assumptions: command", { concurrency: true }, () => {
   test("exit codes", () => {
-    assert.equal(run(context(), "assumptions").status, 0);
-    assert.equal(run(context({ data: '{"n":500,"pct":1}' }), "assumptions").status, 1);
-    assert.equal(run(context({ data: '{"n":1,"pct":1}' }), "assumptions").status, 0);
-    assert.equal(run(context({ data: null }), "assumptions").status, 3);
+    assert.equal(run(live(), "assumptions").status, 0);
+    assert.equal(run(live({ data: '{"n":500,"pct":1}' }), "assumptions").status, 1);
+    assert.equal(run(live({ data: '{"n":1,"pct":1}' }), "assumptions").status, 0);
+    assert.equal(run(live({ data: null }), "assumptions").status, 3);
     assert.equal(run(write({ "tether.config.yaml": "repos: {}\n" }), "assumptions").status, 2);
-    assert.equal(run(context(), "assumptions", "--rule", "X-1").status, 2);
-    assert.equal(run(context(), "lint", "--show-values").status, 2);
+    assert.equal(run(live(), "assumptions", "--rule", "X-1").status, 2);
+    assert.equal(run(live(), "lint", "--show-values").status, 2);
   });
 
   test("a decision that cannot be read is a finding, not a pass", () => {
-    const result = run(context({ fields: { review_by: "2027-02-30" } }), "assumptions");
+    const result = run(live({ fields: { review_by: "2027-02-30" } }), "assumptions");
     assert.equal(result.status, 1);
     assert.match(result.stdout, /review_by: must be a real date/);
   });
 
   test("a broken or overdue assumption changes neither check nor lint", () => {
-    const root = context({ data: '{"n":500,"pct":1}', fields: { review_by: "2020-01-01" } });
+    const root = live({ data: '{"n":500,"pct":1}', fields: { review_by: "2020-01-01" } });
     assert.equal(run(root, "assumptions").status, 1);
     assert.equal(run(root, "check").status, 0);
     assert.equal(run(root, "lint").status, 0);
   });
 
   test("lint counts decisions only when the config names them", () => {
-    assert.equal(JSON.parse(run(context(), "lint", "--json").stdout).decisions, 1);
+    assert.equal(JSON.parse(run(live(), "lint", "--json").stdout).decisions, 1);
     const without = write({ "tether.config.yaml": "repos: {}\n", "decisions/adr.md": "---\nstatus: proposed\n---\nAn existing record.\n" });
     const result = JSON.parse(run(without, "lint", "--json").stdout);
     assert.deepEqual([Object.hasOwn(result, "decisions"), result.issues], [false, []]);
