@@ -6,6 +6,20 @@ change between minor versions.
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-29
+
+### Added
+
+- `check` names the owner of each violation, and `rules` the owner of each rule. A role comes with the
+  people who hold it: `role:backend (ana, bo)`.
+- `report` has an Owner column for violations.
+- `check --json` and `report --json` items have `owner`.
+
+### Changed
+
+- `init` creates a team file, `TEAM.md`, and its example rule names a role from it. The team file is not
+  new, but nothing pointed to it.
+
 ## 0.3.0 - 2026-12-28
 
 ### Added

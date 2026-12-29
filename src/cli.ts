@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { loadTeam, resolveOwner } from "./team.ts";
+import { loadTeam, resolveOwner, showOwner, type Team } from "./team.ts";
 import { existsSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ import { renderReport, report } from "./report.ts";
 import { contextTrailer, describe, provenance, type Provenance } from "./provenance.ts";
 import { loadRegistry, type Issue } from "./registry.ts";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 
 /**
  * Version of the --json output shape. Bumped on any breaking change to it (a removed or renamed
@@ -38,8 +38,8 @@ const HELP = `tether ${VERSION}: tie context-repo rules to deterministic verifie
 Usage: tether <command> [options]
 
 Commands:
-  init [dir]  Start a context repo: config, one example rule, its verifier and fixtures
-  lint        Validate the rule registry (schema, ids, scopes, refs, review dates)
+  init [dir]  Start a context repo: config, team file, one example rule, its verifier and fixtures
+  lint        Validate the rule registry (schema, ids, owners, scopes, refs, review dates)
   coverage    Share of active rules enforced by a verifier, and proven by running gaps
   check       Run each active rule's verifier against the repos in its scope
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
@@ -50,7 +50,7 @@ Commands:
   docs        Did the code change without the document that describes it? (needs --base)
   budget      Estimate the tokens an agent loads for the current change
   index       Print the compact rules index for agents, within a token budget
-  rules       List the rules with their verifiers, and where each repo is (for tools: --json)
+  rules       List the rules with their owners and verifiers, and where each repo is (for tools: --json)
 
 Options:
   --config <file>         tether.config.yaml (default: search from the current dir upwards)
@@ -73,7 +73,10 @@ Options:
   --since <report.json>   report: add what changed since a report saved with --format json
   --json                  Machine-readable output
   -h, --help              Show this help
-  -v, --version           Show the version`;
+  -v, --version           Show the version
+
+Owners: a rule's owner is free text, or, with "team: TEAM.md" in the config, a handle or role:<role>
+from that file. check, rules and report show it.`;
 
 async function main(argv: string[]): Promise<number> {
   let parsed;
@@ -120,7 +123,7 @@ async function main(argv: string[]): Promise<number> {
     const dir = resolve(process.cwd(), positionals[1] ?? ".");
     try {
       const files = init(dir);
-      console.log(`created in ${dir}:\n${files.map((f) => `  ${f}`).join("\n")}\n\nnext: edit repos in tether.config.yaml, then run tether lint and tether gaps`);
+      console.log(`created in ${dir}:\n${files.map((f) => `  ${f}`).join("\n")}\n\nnext: edit repos in tether.config.yaml and the people in TEAM.md, then run tether lint and tether gaps`);
       return EXIT.ok;
     } catch (error) {
       if (error instanceof InitError) {
@@ -231,7 +234,7 @@ async function main(argv: string[]): Promise<number> {
       const changedSince = values.changed || values.base ? (values.base ?? "HEAD") : undefined;
       const items = await check(config, selected, { repos, changedSince });
       const prov = await provenance(config, [...new Set(items.map((i) => i.repo))]);
-      out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderCheck(items)}${trailerLine(config, prov)}`);
+      out({ provenance: prov, items }, () => `${renderProvenance(prov)}\n${renderCheck(items, loadTeam(config))}${trailerLine(config, prov)}`);
       if (items.some((i) => i.outcome === "violation")) return EXIT.findings;
       if (items.some((i) => i.outcome === "error" || i.outcome === "unavailable")) return EXIT.verifier;
       return EXIT.ok;
@@ -326,7 +329,11 @@ async function main(argv: string[]): Promise<number> {
       }));
       out(
         { root: config.root, repos: Object.fromEntries(config.repos), rules },
-        () => rules.map((r) => `${r.id.padEnd(10)} ${r.status.padEnd(10)} ${r.verifier.kind.padEnd(8)} ${r.title}`).join("\n"),
+        () => {
+          const owners = rules.map((r) => showOwner(r.owner, team));
+          const width = Math.max(0, ...owners.map((o) => o.length));
+          return rules.map((r, i) => `${r.id.padEnd(10)} ${r.status.padEnd(10)} ${r.verifier.kind.padEnd(8)} ${owners[i]!.padEnd(width)}  ${r.title}`).join("\n");
+        },
       );
       return EXIT.ok;
     }
@@ -463,9 +470,10 @@ function renderIssues(ruleCount: number, issues: Issue[]): string {
   return lines.join("\n");
 }
 
-function renderCheck(items: CheckItem[]): string {
+function renderCheck(items: CheckItem[], team: Team | undefined): string {
   const lines = items.map((i) => {
-    const head = `${MARK[i.outcome]} ${i.rule} [${i.repo}] ${i.title}`;
+    const owner = i.outcome === "violation" ? `\n${indent(`owner: ${showOwner(i.owner, team)}`)}` : "";
+    const head = `${MARK[i.outcome]} ${i.rule} [${i.repo}] ${i.title}${owner}`;
     return i.outcome === "pass" || !i.detail ? head : `${head}\n${indent(i.detail)}`;
   });
   lines.push(summary(items.map((i) => i.outcome)));

@@ -35,6 +35,12 @@ export function loadTeam(config: Config): Team | undefined {
   return { people: result.data.people, errors };
 }
 
+/** An owner for people to read: a role comes with the people who hold it, when there is a team file. */
+export function showOwner(owner: string, team: Team | undefined): string {
+  const people = team && owner.startsWith("role:") ? resolveOwner(owner, team) : [];
+  return people.length > 0 ? `${owner} (${people.map((p) => p.handle).join(", ")})` : owner;
+}
+
 /**
  * The people an owner names: `<handle>` is that person, `role:<role>` everyone with the role.
  * Empty when nobody matches.

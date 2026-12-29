@@ -17,6 +17,20 @@ index:
   budgetTokens: 2000
 review:
   warnDays: 14
+# Who rules can name as owner. Without this line, owner is free text.
+team: TEAM.md
+`,
+  "TEAM.md": `---
+people:
+  # A rule's owner is a handle, or role:<role> for everyone with that role.
+  - handle: your-name
+    roles: [maintainer]
+    # accounts: { github: your-login }   # optional: for tools that assign tickets, such as docket
+---
+# Team
+
+Replace the example with your team. \`tether lint\` reports a rule whose owner is not here. Keep emails
+and phone numbers out: every agent reads this repo.
 `,
   "rules/README.md": `# Rules
 
@@ -30,7 +44,7 @@ that prove the verifier catches a break. Prose without frontmatter is context, n
   "rules/ex-001-release-blockers.md": `---
 id: EX-001
 title: Code marked RELEASE-BLOCKER is not merged
-owner: your-team
+owner: role:maintainer
 status: active
 scope: [app]
 verifier:

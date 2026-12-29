@@ -49,13 +49,13 @@ npm install -g @andersonk/tether     # the command is `tether`
 Then, in the folder that holds your code repos:
 
 ```sh
-tether init my-context     # config, an example rule, its verifier, two fixtures
+tether init my-context     # config, team file, an example rule, its verifier, two fixtures
 cd my-context
 tether lint                # the rule is well formed
 tether gaps                # its verifier catches the violating fixture, passes the other
 ```
 
-Point `repos` in `tether.config.yaml` at your code, run `tether check`, and replace the example with
+Point `repos` in `tether.config.yaml` at your code, put your team in [`TEAM.md`](#owners-and-the-team-file), run `tether check`, and replace the example with
 [rules of your own](#a-rule).
 
 ## How it works
@@ -80,8 +80,8 @@ and lets each rule use the right tool: Semgrep, a test, a model-based oracle, or
 | `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
-| `tether init [dir]` | Starts a context repo: config, one rule, its verifier and fixtures | — |
-| `tether lint` | Is the registry well formed? (schema, ids, scopes, refs, review dates) | any error |
+| `tether init [dir]` | Starts a context repo: config, team file, one rule, its verifier and fixtures | — |
+| `tether lint` | Is the registry well formed? (schema, ids, owners, scopes, refs, review dates) | any error |
 | `tether coverage` | How much of the active policy is enforced, and how much is proven? (runs `gaps`) | registry errors |
 | `tether ratchet` | Can ratchet baselines go down? (dry run; `--write` lowers them) | a baseline can drop, or the code is above it |
 | `tether report` | How consistent is the code with the rules? One page, for people | registry errors |
@@ -89,7 +89,7 @@ and lets each rule use the right tool: Semgrep, a test, a model-based oracle, or
 | `tether docs` | Did the code change without the document that describes it? | a document is not accounted for |
 | `tether budget` | How many tokens of context does the current change make an agent load? | over `load.maxTokens` |
 | `tether index` | The compact rule list agents load instead of the rule documents | over the token budget |
-| `tether rules` | Rules with their verifiers and resolved repo paths, for tools built on tether | never |
+| `tether rules` | Rules with their owners, verifiers and resolved repo paths, for tools built on tether | never |
 
 Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier could not run
 (crashed, timed out, or its tool is not installed).
@@ -421,6 +421,10 @@ people:
 ---
 Who does what, how to reach the team, rotation notes.
 ```
+
+`tether check` names the owner of each violation, and `tether rules` the owner of each rule. A role comes
+with the people who hold it: `role:backend (ana)`. `tether report` has an Owner column for violations and
+reviews. `tether init` creates a team file to fill in.
 
 `tether rules --json` adds `owners` to each rule: the people its owner resolves to, so a tool
 that opens tickets for overdue reviews or violations can assign them without guessing. Keep

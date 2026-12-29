@@ -8,6 +8,8 @@ import { runVerifier, type Outcome } from "./verifiers.ts";
 export interface CheckItem {
   rule: string;
   title: string;
+  /** As the rule writes it: a handle, `role:<role>`, or free text without a team file. */
+  owner: string;
   repo: string;
   outcome: Outcome | "skipped";
   detail: string;
@@ -29,7 +31,7 @@ export async function check(config: Config, rules: Rule[], options: CheckOptions
     if (rule.status !== "active") continue;
     for (const repo of rule.scope) {
       if (onlyRepos.length > 0 && !onlyRepos.includes(repo)) continue;
-      const base = { rule: rule.id, title: rule.title, repo };
+      const base = { rule: rule.id, title: rule.title, owner: rule.owner, repo };
       const repoPath = config.repos.get(repo);
       if (!repoPath) {
         items.push({ ...base, outcome: "skipped", detail: `repo "${repo}" is not configured` });

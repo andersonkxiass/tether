@@ -14,6 +14,7 @@ import { lint } from "../src/lint.ts";
 import { loadRegistry, parseFrontmatter } from "../src/registry.ts";
 import type { Verifier } from "../src/schema.ts";
 import { renderReport, report } from "../src/report.ts";
+import { loadTeam, resolveOwner } from "../src/team.ts";
 import { exec, runVerifier } from "../src/verifiers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,30 @@ describe("team", () => {
     assert.equal(result.status, 0, result.stderr);
     const [only] = JSON.parse(result.stdout).rules;
     assert.deepEqual(only.owners, [{ handle: "ana", roles: ["backend", "lead"], accounts: { github: "ana-gh", jira: "acc-1" } }]);
+  });
+});
+
+describe("owners in the output", () => {
+  const files = (team: string) => ({
+    "tether.config.yaml": `${team}repos:\n  api: ./api\n`,
+    "api/a.txt": "x",
+    "TEAM.md": "---\npeople:\n  - { handle: ana, roles: [backend] }\n  - { handle: bo, roles: [backend] }\n---\n",
+    "rules/a.md": rule("id: T-1\ntitle: bad\nowner: role:backend\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'echo broken; false {target}' }"),
+    "rules/b.md": rule("id: T-2\ntitle: good\nowner: ana\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'true {target}' }"),
+  });
+  const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8" }).stdout;
+
+  test("check names the owner of a violation only, and --json of every item", () => {
+    const root = contextRepo(files("team: TEAM.md\n"));
+    const text = run(root, "check");
+    assert.match(text, /FAIL T-1 \[api\] bad\n {7}owner: role:backend \(ana, bo\)\n {7}broken/);
+    assert.equal(text.match(/owner:/g)!.length, 1);
+    assert.deepEqual(JSON.parse(run(root, "check", "--json")).items.map((i: { owner: string }) => i.owner), ["role:backend", "ana"]);
+  });
+
+  test("rules shows owners; without a team file they are the text as written", () => {
+    assert.match(run(contextRepo(files("team: TEAM.md\n")), "rules"), /T-1 .* role:backend \(ana, bo\)  bad\nT-2 .* ana {21}good/);
+    assert.match(run(contextRepo(files("")), "rules"), /T-1 .* role:backend  bad/);
   });
 });
 
@@ -472,6 +497,7 @@ describe("init", () => {
     const config = loadConfig({ cwd: dir });
     const registry = await loadRegistry(config);
     assert.deepEqual(lint(config, registry).filter((i) => i.severity === "error"), []);
+    assert.deepEqual(resolveOwner(registry.rules[0]!.owner, loadTeam(config)!).map((p) => p.handle), ["your-name"]);
     const [item] = await gaps(config, registry.rules);
     assert.equal(item!.verdict, "caught");
   });
@@ -614,7 +640,7 @@ describe("report", () => {
     const text = renderReport(await build(dir));
     assert.equal(renderReport(await build(dir)), text);
     assert.match(text, /Rules with a proven verifier \| 1 of 4 \(25%\)/);
-    assert.match(text, /\| T-1 \| api \| T-1 a\\\|b \|/);
+    assert.match(text, /\| T-1 \| api \| ana \| T-1 a\\\|b \|/);
     assert.match(text, /\| T-3 \| check in api \| unavailable \| no-such-tool-xyz is not installed \|/);
     assert.match(text, /\| T-4 \| tightenable \| 3 \| 5 \|/);
     assert.match(text, /10 day\(s\) overdue/);

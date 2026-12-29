@@ -103,7 +103,7 @@ export function renderReport(r: Report): string {
       ["Repo", "Active", "Enforced", "Proven", "Manual"],
       r.coverage.byScope.map((s) => [s.scope, String(s.active), percent(s.executable, s.active), percent(s.proven, s.active), String(s.manual)]),
     ),
-    ...section("Violations", ["Rule", "Repo", "Title"], violations.map((i) => [i.rule, i.repo, i.title])),
+    ...section("Violations", ["Rule", "Repo", "Owner", "Title"], violations.map((i) => [i.rule, i.repo, i.owner, i.title])),
     ...section("Did not run", ["Rule", "Where", "Outcome", "Why"], notRun),
     ...section("Checked nothing", ["Rule", "Repo", "Title"], vacuous.map((i) => [i.rule, i.repo, i.title])),
     ...section(
