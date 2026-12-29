@@ -113,6 +113,74 @@ export const ruleSchema = z
   })
   .strict();
 
+/** YYYY-MM-DD and on the calendar: 2027-02-30 would otherwise compare as never due. */
+const date = z.string().refine(isDate, "must be a real date, YYYY-MM-DD");
+
+/** What a measured number must be. */
+const bound = z
+  .object({ min: z.number().nonnegative().optional(), max: z.number().nonnegative().optional() })
+  .strict()
+  .refine((b) => b.min !== undefined || b.max !== undefined, "needs min, max or both")
+  .refine((b) => b.min === undefined || b.max === undefined || b.min <= b.max, "min is above max");
+
+const bounds = z.record(z.string().min(1), bound).refine((b) => Object.keys(b).length > 0, "names no number");
+
+/** Fields that only make sense with `measure`. */
+const MEASURED_ONLY = ["data", "needs", "holds", "judge_from", "fixtures", "requires", "available_if"] as const;
+
+export const assumptionSchema = z
+  .object({
+    /** Unique in its decision. */
+    id: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be lower case words joined by '-'"),
+    claim: z.string().min(1),
+    /** Checked by people: what to ask or look at. */
+    how: z.string().min(1).optional(),
+    /** Shell command, run in the context root, that prints a JSON object of non-negative numbers. Same placeholders as a rule's `run`. */
+    measure: z.string().min(1).optional(),
+    /** File or folder, relative to the context root, that is `{target}` in a normal run. */
+    data: z.string().min(1).optional(),
+    /** Enough data for a verdict. */
+    needs: bounds.optional(),
+    /** The threshold. */
+    holds: bounds.optional(),
+    /** No verdict before this day. */
+    judge_from: date.optional(),
+    review_by: date,
+    /** Invented data of the same shape as `data`: the measure must find the assumption broken on one, and holding on the other. */
+    fixtures: z.object({ broken: pathList.optional(), holding: pathList.optional() }).strict().optional(),
+    requires: preconditions.requires,
+    /** Like a rule's, but only for `data`, not for fixtures: the place to refuse data that is too old. */
+    available_if: preconditions.available_if,
+  })
+  .strict()
+  .superRefine((a, ctx) => {
+    const problem = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    if ((a.measure === undefined) === (a.how === undefined)) {
+      problem("measure", "an assumption has either measure or, when only people can check it, how");
+      return;
+    }
+    if (a.measure === undefined) {
+      for (const field of MEASURED_ONLY) if (a[field] !== undefined) problem(field, "only works with measure");
+      return;
+    }
+    if (!a.measure.includes("{target}")) problem("measure", "must use {target}, so it can run on data and on fixtures");
+    if (a.data === undefined) problem("data", "required with measure");
+    if (a.holds === undefined) problem("holds", "required with measure");
+    if (a.judge_from !== undefined && a.judge_from > a.review_by) problem("judge_from", "is after review_by");
+  });
+
+/** Frontmatter of a decision. Other fields are the team's own, so existing decision records can be used. */
+export const decisionSchema = z.object({
+  id: z.string().regex(/^[A-Z][A-Z0-9]*-\d+$/, "must look like ABC-123"),
+  title: z.string().min(1),
+  owner: z.string().min(1),
+  status: z.enum(["draft", "accepted", "superseded"]),
+  decided: date.optional(),
+  /** Id of the decision that took its place. */
+  replaced_by: z.string().min(1).optional(),
+  assumptions: z.array(assumptionSchema),
+});
+
 const repoEntry = z.union([
   z.string().min(1),
   z
@@ -131,6 +199,8 @@ export const configSchema = z
   .object({
     /** Glob(s), relative to the config file, that select rule documents. */
     rules: pathList.default(["rules/**/*.md"]),
+    /** Globs of decisions whose assumptions `assumptions` checks. */
+    decisions: pathList.default([]),
     /** Code repos by name, paths relative to the config file. */
     repos: z.record(z.string(), repoEntry).default({}),
     index: z
@@ -195,6 +265,15 @@ export type Verifier = z.output<typeof verifierSchema>;
 export type RatchetVerifier = z.output<typeof ratchetVerifier>;
 export type ConfigData = z.output<typeof configSchema>;
 export type TeamData = z.output<typeof teamSchema>;
+export type AssumptionData = z.output<typeof assumptionSchema>;
+export type DecisionData = z.output<typeof decisionSchema>;
+export type Bounds = z.output<typeof bounds>;
+
+function isDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
+}
 
 function isRegex(value: string): boolean {
   try {

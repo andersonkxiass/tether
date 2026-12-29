@@ -8,6 +8,8 @@
 /fixtures/            @your-org/context-maintainers
 /mutants/             @your-org/context-maintainers
 /models/              @your-org/context-maintainers
+/decisions/           @your-org/context-maintainers
+/measures/            @your-org/context-maintainers
 
 # The files that run tether, and this one.
 /.github/             @your-org/context-maintainers

@@ -8,8 +8,10 @@ import { codeMap, loadDocs, type CodeMap } from "./docs.ts";
 import { drift, type Drift } from "./drift.ts";
 import { suggest, type Suggestion } from "./suggest.ts";
 import { buildAgentIndex } from "./agent-index.ts";
+import { assumptions, type AssumptionItem } from "./assumptions.ts";
 import { check, type CheckItem } from "./check.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
+import { lintDecisions, loadDecisions } from "./decisions.ts";
 import { coverage, percent } from "./coverage.ts";
 import { gaps, type GapItem } from "./gaps.ts";
 import { init, InitError } from "./init.ts";
@@ -45,6 +47,7 @@ Commands:
   gaps        Run each verifier against its fixtures and mutants: does it catch what it claims?
   ratchet     Lower ratchet baselines to what the code measures now (dry run; --write applies)
   report      One page for people: coverage, violations, gaps, ratchets, overdue reviews
+  assumptions Do the assumptions behind accepted decisions still hold? For a schedule, not for commits
   guard       List what made the context weaker than at --base: rules, verifiers, fixtures, baselines
   map         Which documents describe which code, and the code that no document or rule covers
   docs        Did the code change without the document that describes it? (needs --base)
@@ -68,6 +71,8 @@ Options:
   --context-ref <ref>     check: judge with the context repo's rules at this git ref
   --suggest               map: propose links from the paths documents name and the commits they share with code, for a person to review
   --strict                lint, gaps: a rule with no violating fixture or mutant fails
+                          lint: so does a measured assumption with no broken fixture
+  --show-values           assumptions: also print claims, measured numbers and output, which may be private
   --out <file>            index, report: write to a file instead of stdout
   --format <md|json>      report: Markdown (default) or JSON (same as --json)
   --since <report.json>   report: add what changed since a report saved with --format json
@@ -99,6 +104,7 @@ async function main(argv: string[]): Promise<number> {
         "context-ref": { type: "string" },
         suggest: { type: "boolean", default: false },
         strict: { type: "boolean", default: false },
+        "show-values": { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
@@ -141,6 +147,11 @@ async function main(argv: string[]): Promise<number> {
   }
   if (values.strict && command !== "lint" && command !== "gaps") {
     console.error("tether: --strict only works with lint and gaps");
+    return EXIT.usage;
+  }
+
+  if (values["show-values"] && command !== "assumptions") {
+    console.error("tether: --show-values only works with assumptions");
     return EXIT.usage;
   }
 
@@ -190,8 +201,10 @@ async function main(argv: string[]): Promise<number> {
 
   switch (command) {
     case "lint": {
-      const issues = lint(config, registry, new Date(), values.strict);
-      out({ rules: registry.rules.length, issues }, () => renderIssues(registry.rules.length, issues));
+      const loaded = await loadDecisions(config);
+      const issues = [...lint(config, registry, new Date(), values.strict), ...lintDecisions(config, loaded, values.strict)];
+      const decisions = config.decisionGlobs.length > 0 ? loaded.decisions.length : undefined;
+      out({ rules: registry.rules.length, ...(decisions === undefined ? {} : { decisions }), issues }, () => renderIssues(registry.rules.length, issues, decisions));
       return issues.some((i) => i.severity === "error") ? EXIT.findings : EXIT.ok;
     }
     case "coverage": {
@@ -238,6 +251,24 @@ async function main(argv: string[]): Promise<number> {
       if (items.some((i) => i.outcome === "violation")) return EXIT.findings;
       if (items.some((i) => i.outcome === "error" || i.outcome === "unavailable")) return EXIT.verifier;
       return EXIT.ok;
+    }
+    case "assumptions": {
+      if (repos.length > 0 || ruleIds.length > 0) {
+        console.error("tether: assumptions covers every accepted decision; it does not take --repo or --rule");
+        return EXIT.usage;
+      }
+      if (config.decisionGlobs.length === 0) {
+        console.error("tether: no decisions in the config, so there are no assumptions to check");
+        return EXIT.usage;
+      }
+      const { decisions, issues } = await loadDecisions(config);
+      // A decision that cannot be read would otherwise drop out without a word.
+      const errors = issues.filter((i) => i.severity === "error");
+      const items = await assumptions(config, decisions, { showValues: values["show-values"] });
+      const prov = await provenance(config, []);
+      out({ provenance: prov, issues: errors, items }, () => `${renderProvenance(prov)}\n${renderAssumptions(items, errors, loadTeam(config), config.warnDays)}`);
+      if (errors.length > 0 || items.some((i) => ["broken", "overdue", "unproven"].includes(i.outcome))) return EXIT.findings;
+      return items.some((i) => i.outcome === "error" || i.outcome === "unavailable") ? EXIT.verifier : EXIT.ok;
     }
     case "gaps": {
       let toJudge = selected;
@@ -364,6 +395,12 @@ const MARK: Record<string, string> = {
   vacuous: "void",
   manual: "hand",
   skipped: "skip",
+  holds: "ok  ",
+  broken: "FAIL",
+  unproven: "GAP ",
+  overdue: "LATE",
+  early: "wait",
+  "not-enough-data": "few ",
 };
 
 const MAX_AREAS = 20;
@@ -463,10 +500,28 @@ function trailerLine(config: Config, prov: Provenance): string {
   return trailer ? `\n${trailer}` : prov.context.commit ? "\n(no Context-Ref: the context has uncommitted changes)" : "";
 }
 
-function renderIssues(ruleCount: number, issues: Issue[]): string {
+function renderAssumptions(items: AssumptionItem[], errors: Issue[], team: Team | undefined, warnDays: number): string {
+  const lines = errors.map((i) => `error   ${i.file}: ${i.message}`);
+  for (const i of items) {
+    lines.push(`${MARK[i.outcome]} ${i.id} ${i.outcome}`);
+    if (i.claim !== undefined) lines.push(indent(`claim: ${i.claim}`));
+    if (["broken", "overdue", "unproven"].includes(i.outcome)) lines.push(indent(`owner: ${showOwner(i.owner, team)}\nfile: ${i.file}`));
+    if (i.detail) lines.push(indent(i.detail));
+    if (i.proven === false && i.fixtures.every((f) => f.ok)) lines.push(indent("not proven: it has no broken fixture"));
+    if (i.days >= 0 && i.days <= warnDays) lines.push(indent(`review due in ${i.days} day(s) (${i.review_by})`));
+    if (i.values) lines.push(indent(`measured: ${JSON.stringify(i.values)}`));
+    if (i.output) lines.push(indent(i.output));
+  }
+  if (items.length === 0) lines.push("no assumptions in accepted decisions");
+  else lines.push(summary(items.map((i) => i.outcome)));
+  if (items.some((i) => i.outcome === "broken")) lines.push("\na broken assumption is a decision to look at again, not code to fix");
+  return lines.join("\n");
+}
+
+function renderIssues(ruleCount: number, issues: Issue[], decisionCount?: number): string {
   const errors = issues.filter((i) => i.severity === "error").length;
   const lines = issues.map((i) => `${i.severity === "error" ? "error  " : "warning"} ${i.file}: ${i.message}`);
-  lines.push(`${ruleCount} rule(s), ${errors} error(s), ${issues.length - errors} warning(s)`);
+  lines.push(`${ruleCount} rule(s), ${decisionCount === undefined ? "" : `${decisionCount} decision(s), `}${errors} error(s), ${issues.length - errors} warning(s)`);
   return lines.join("\n");
 }
 

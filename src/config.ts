@@ -14,6 +14,8 @@ export interface Config {
   revision?: { commit: string; dirty: boolean };
   file: string;
   ruleGlobs: string[];
+  /** Globs of decisions with assumptions. */
+  decisionGlobs: string[];
   /** Repo name -> absolute path. */
   repos: Map<string, string>;
   /** Repo name -> command run in a scratch clone before mutants (see schema). */
@@ -97,6 +99,7 @@ export function loadConfig(options: LoadConfigOptions): Config {
     name: basename(root),
     file,
     ruleGlobs: result.data.rules,
+    decisionGlobs: result.data.decisions,
     repos,
     cloneSetup,
     docs: result.data.docs,

@@ -3,6 +3,9 @@ rules: rules/**/*.md
 repos:
   backend-payments: ../backend-payments
 docs: docs/**/*.md
+decisions: decisions/**/*.md
+# guard does not read decisions yet: this reports any change to them, and to what judges them.
+protect: ["decisions/**", "measures/**", "fixtures/dec-*/**"]
 load:
   always: rules/README.md
   maxTokens: 4000

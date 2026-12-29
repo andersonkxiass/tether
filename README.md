@@ -80,6 +80,7 @@ and lets each rule use the right tool: Semgrep, a test, a model-based oracle, or
 | `tether check` | Does the code follow the rules? Runs each verifier on the repos in scope | a violation |
 | `tether gaps` | Do the verifiers catch what they claim? Runs each one on its fixtures and mutants | a gap or false positive |
 | `tether guard` | Did this change make the context itself weaker? Compares it with a git ref | anything that may be weaker |
+| `tether assumptions` | Do the assumptions behind our decisions still hold? For a schedule, not for commits | one is broken, overdue or unproven |
 | `tether init [dir]` | Starts a context repo: config, team file, one rule, its verifier and fixtures | — |
 | `tether lint` | Is the registry well formed? (schema, ids, owners, scopes, refs, review dates) | any error |
 | `tether coverage` | How much of the active policy is enforced, and how much is proven? (runs `gaps`) | registry errors |
@@ -264,6 +265,55 @@ load:
   maxTokens: 20000        # optional: budget exits 1 above this
 ```
 
+## Assumptions behind a decision
+
+A rule says what the code must do. The decision behind it may rest on something that stops being true while
+every rule still passes. `tether assumptions` checks that. A broken assumption means "look at the decision
+again", not "fix the code", so it is a separate command, for a scheduled job. It never changes `check`.
+
+Name the decisions in the config with `decisions: decisions/**/*.md`:
+
+```markdown
+---
+id: DEC-001
+title: Retry failed card charges every night, up to 3 times
+owner: team-payments
+status: accepted              # draft | accepted | superseded (with replaced_by); only accepted ones run
+assumptions:
+  - id: recovery-rate
+    claim: Retrying recovers at least one failed charge in five
+    measure: node measures/recovery-rate.mjs {target}      # prints a JSON object of numbers
+    data: data/charge-retries                              # {target} in a normal run
+    needs: { retried_charges: { min: 200 } }               # enough data for a verdict
+    holds: { recovered_pct: { min: 20 } }                  # min, max or both
+    judge_from: 2027-03-01                                 # optional: no verdict before
+    review_by: 2027-06-30                                  # required
+    fixtures:                                              # invented data that the measure must get right
+      broken: fixtures/dec-001/recovery-rate/broken
+      holding: fixtures/dec-001/recovery-rate/holding
+  - id: customers-accept-retries                           # only people can judge this one
+    claim: Customers prefer a retry to an email asking for a new card
+    how: Ask support for complaints about repeated charges
+    review_by: 2027-04-30
+---
+```
+
+| Outcome | Exit | |
+|---|---|---|
+| `holds`, `manual`, `early` | 0 | `early`: before `judge_from`, so only the fixtures ran |
+| `not-enough-data` | 0 | `needs` is not met. Always listed, and `overdue` after `review_by` |
+| `broken`, `overdue`, `unproven` | 1 | `unproven`: the measure got a fixture wrong, so its verdict does not count |
+| `unavailable`, `error` | 3 | could not measure; a number the measure does not print is an error, not 0 |
+
+**Measured values stay out of the output.** They are often private, and CI logs are not. Text and `--json`
+give the id, the outcome, the owner, the file and the names of the numbers out of bounds. `--show-values`
+adds the claim, the numbers and what the measure printed. Keep it out of CI, export totals instead of
+customer rows, keep `data` out of git, and never copy fixtures from production.
+
+`requires` and `available_if` work as they do for a verifier, except that `available_if` is only for the real
+data: use it to refuse an export that is too old. `guard` does not read decisions yet, so list them, the
+measures and their fixtures under `protect`.
+
 ## Which context a check used
 
 `check` and `gaps` report the commit of the context repo and of each code repo they looked at,
@@ -398,6 +448,7 @@ review:
   warnDays: 30                # warn this many days before review_by
 timeoutSeconds: 300           # per verifier run
 docs: docs/**/*.md            # optional: documents that map themselves to code
+decisions: decisions/**/*.md  # optional: decisions whose assumptions `tether assumptions` checks
 protect: [".github/**"]       # optional: more files `guard` watches
 team: TEAM.md                 # optional: who rules can name as owner
 ```

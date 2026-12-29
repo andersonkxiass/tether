@@ -6,6 +6,12 @@ change between minor versions.
 
 ## Unreleased
 
+### Added
+
+- `tether assumptions` checks whether the assumptions behind accepted decisions still hold. It runs each
+  measure on fixtures first, and leaves measured values out of its output unless `--show-values` is given.
+- `decisions` in the config names the decision documents, and `lint` checks them. Without it nothing changes.
+
 ## 0.3.1 - 2026-12-29
 
 ### Added
