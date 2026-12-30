@@ -14,6 +14,8 @@ export interface CheckItem {
   /** skipped: `changedSince` was given and nothing the rule watches changed. A repo that is not there is unavailable. */
   outcome: Outcome | "skipped";
   detail: string;
+  /** Worth knowing about a pass: see RunResult. */
+  hint?: string;
 }
 
 export interface CheckOptions {

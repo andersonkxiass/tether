@@ -389,7 +389,8 @@ Verifier kinds:
   key above its baseline is a violation. `tether ratchet` reports keys that dropped and
   `--write` lowers the baseline to match, removing keys that reach 0. It never raises a number,
   does nothing while any key is above its baseline, and measures every repo in scope (the
-  highest count wins), so a repo that is missing never lets a baseline drop.
+  highest count wins), so a repo that is missing never lets a baseline drop. `check` still passes
+  below the baseline, and says which numbers dropped.
 
   ```yaml
   verifier:

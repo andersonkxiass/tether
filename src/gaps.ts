@@ -104,10 +104,10 @@ async function mutantCases(config: Config, rule: Rule, pool: ClonePool): Promise
 /** Runs the verifier on one case. A violation without the text the rule expects is not a catch. */
 async function judge(config: Config, rule: Rule, root: string, expect: GapCase["expect"], source: string): Promise<Pick<GapCase, "outcome" | "detail" | "signal" | "ok">> {
   let output = "";
-  const result = await runVerifier(rule.verifier, targetsIn(root, rule), config, root, (text) => (output = text));
+  const { outcome, detail } = await runVerifier(rule.verifier, targetsIn(root, rule), config, root, (text) => (output = text));
   const signal = expect === "violation" ? rule.expect?.[source] : undefined;
-  const ok = accepts(expect, result.outcome) && (signal === undefined || output.includes(signal));
-  return { ...result, ...(signal === undefined ? {} : { signal }), ok };
+  const ok = accepts(expect, outcome) && (signal === undefined || output.includes(signal));
+  return { outcome, detail, ...(signal === undefined ? {} : { signal }), ok };
 }
 
 /** A vacuous run is fine where a pass is expected, and a gap where a violation is. */

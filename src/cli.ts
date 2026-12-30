@@ -529,7 +529,8 @@ function renderCheck(items: CheckItem[], team: Team | undefined): string {
   const lines = items.map((i) => {
     const owner = i.outcome === "violation" ? `\n${indent(`owner: ${showOwner(i.owner, team)}`)}` : "";
     const head = `${MARK[i.outcome]} ${i.rule} [${i.repo}] ${i.title}${owner}`;
-    return i.outcome === "pass" || !i.detail ? head : `${head}\n${indent(i.detail)}`;
+    const detail = i.outcome === "pass" ? i.hint : i.detail;
+    return detail ? `${head}\n${indent(detail)}` : head;
   });
   lines.push(summary(items.map((i) => i.outcome)));
   return lines.join("\n");

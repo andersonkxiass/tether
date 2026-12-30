@@ -6,6 +6,11 @@ change between minor versions.
 
 ## Unreleased
 
+### Added
+
+- `check` says when a passing ratchet is below its baseline, and by how much. In `--json` the item has a
+  `hint`.
+
 ### Fixed
 
 - `check` exited 0 when a repo in a rule's scope was not checked out, so a wrong path in CI looked like a

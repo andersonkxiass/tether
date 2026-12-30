@@ -18,6 +18,8 @@ export interface RunResult {
   outcome: Outcome;
   /** Trimmed tool output, for the report. */
   detail: string;
+  /** Worth knowing about a pass: a ratchet with numbers below its baseline. */
+  hint?: string;
 }
 
 const MAX_DETAIL = 2000;
@@ -70,7 +72,9 @@ export async function runVerifier(verifier: Verifier, targets: string[], config:
       lines.push(`${Object.keys(measured.counts).length} key(s), total ${total}; ${grew.length} above the baseline`);
       if (tighter.length > 0) lines.push(`${tighter.length} key(s) below the baseline: tether ratchet --write tightens it`);
       onOutput?.(lines.join("\n"));
-      return { outcome: grew.length > 0 ? "violation" : "pass", detail: lines.join("\n") };
+      const detail = lines.join("\n");
+      if (grew.length > 0) return { outcome: "violation", detail };
+      return { outcome: "pass", detail, ...(tighter.length > 0 ? { hint: tighterHint(tighter) } : {}) };
     }
     case "semgrep": {
       const args = ["scan", "--config", resolve(config.root, verifier.config), "--error", "--quiet", "--metrics=off", ...targets];
@@ -165,6 +169,15 @@ export function compareCounts(now: Counts, baseline: Counts): { grew: Array<[str
     else if (n < allowed) tighter.push([key, n, allowed]);
   }
   return { grew, tighter };
+}
+
+const MAX_HINT_KEYS = 3;
+
+/** One repo is not enough to say the baseline can drop: `ratchet` takes the highest count of every repo in scope. */
+function tighterHint(tighter: Array<[string, number, number]>): string {
+  const shown = tighter.slice(0, MAX_HINT_KEYS).map(([key, now, allowed]) => `${key} ${allowed} -> ${now}`);
+  const rest = tighter.length > MAX_HINT_KEYS ? ` and ${tighter.length - MAX_HINT_KEYS} more` : "";
+  return `below the baseline: ${shown.join(", ")}${rest}. \`tether ratchet\` shows whether it can go down`;
 }
 
 /**

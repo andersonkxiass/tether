@@ -419,6 +419,30 @@ describe("vacuous passes", () => {
   });
 });
 
+describe("check on a ratchet below its baseline", () => {
+  const files = (counts: string) => ({
+    "tether.config.yaml": "repos: { app: ./app }\n",
+    "app/.keep": "",
+    "base.json": '{"a":2,"b":1,"c":1,"d":1,"e":1}',
+    "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: ratchet, measure: "echo '${counts}'", baseline: base.json }`),
+  });
+  const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [cli, "check", ...args], { cwd: root, encoding: "utf8" });
+
+  test("a pass says which numbers dropped, and where to look", () => {
+    const root = contextRepo(files('{\\"a\\":1}'));
+    const text = run(root);
+    assert.equal(text.status, 0);
+    assert.match(text.stdout, /ok {3}R-1 .*\n +below the baseline: a 2 -> 1, b 1 -> 0, c 1 -> 0 and 2 more\. `tether ratchet` shows whether it can go down/);
+    assert.match(JSON.parse(run(root, "--json").stdout).items[0].hint, /^below the baseline: a 2 -> 1/);
+  });
+
+  test("a pass at the baseline has no hint", () => {
+    const root = contextRepo(files('{\\"a\\":2,\\"b\\":1,\\"c\\":1,\\"d\\":1,\\"e\\":1}'));
+    assert.doesNotMatch(run(root).stdout, /baseline/);
+    assert.ok(!("hint" in JSON.parse(run(root, "--json").stdout).items[0]));
+  });
+});
+
 describe("check on a repo that is not there", () => {
   const verifier = "{ kind: command, run: 'true' }";
   const run = (root: string, ...args: string[]) => {
