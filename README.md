@@ -151,6 +151,28 @@ stop the agent on every turn:
 tether check --changed >&2; [ $? -ne 1 ] || exit 2
 ```
 
+## Checking code from outside its repo
+
+The code repo needs no tether files. Keep the context in its own checkout, and point it at any checkout
+of the code, such as a branch in a worktree, with `--repo-path`:
+
+```sh
+git -C ../app worktree add ../app-review origin/some-branch    # the code to judge
+tether check --config my-context/tether.config.yaml --repo app --repo-path app=../app-review
+git -C ../app worktree remove ../app-review
+```
+
+- `--repo-path` starts from the folder you are in; paths in the config start from the config's folder.
+  When the context is checked out somewhere else, `../app` is a different place, so pass `--repo-path`
+  for each repo that its rules use.
+- In a rule, write `{target}` or `{repo:<name>}`, which follow `--repo-path`. A verifier that
+  finds the code by its own path or git ref does not, and may judge other code than the one you named.
+- The context can also be a folder on another branch of the code repo. Give that branch a worktree and
+  use its config: `git worktree add ../rules rules-branch`, then
+  `tether check --config ../rules/my-context/tether.config.yaml --repo-path app=.`
+- The commit reported for the context is the one of the config's checkout, and the commit of each repo is
+  the one at its `--repo-path`. `Context-Ref` names the context, not the code.
+
 ## Protecting the judge
 
 Whoever can edit the context repo can make `tether check` pass by weakening a rule instead of fixing

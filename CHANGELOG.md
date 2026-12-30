@@ -10,6 +10,7 @@ change between minor versions.
 
 - `check` says when a passing ratchet is below its baseline, and by how much. In `--json` the item has a
   `hint`.
+- README: [checking code without adding tether to its repo](README.md#checking-code-from-outside-its-repo).
 
 ### Fixed
 
