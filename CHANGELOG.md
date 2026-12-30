@@ -4,6 +4,20 @@ Changes that matter to people who use tether. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). In 0.x, the config, rule format and CLI may
 change between minor versions.
 
+## Unreleased
+
+### Added
+
+- `check` says when a passing ratchet is below its baseline, and by how much. In `--json` the item has a
+  `hint`.
+- README: [checking code without adding tether to its repo](README.md#checking-code-from-outside-its-repo).
+
+### Fixed
+
+- `check` exited 0 when a repo in a rule's scope was not checked out, so a wrong path in CI looked like a
+  pass. The rule is now `unavailable` instead of `skipped`, and `check` exits 3. **If your CI checks out
+  only some of the repos, name them with `--repo`.** Rules that people check (`manual`) need no checkout.
+
 ## 0.4.0 - 2026-12-29
 
 ### Added

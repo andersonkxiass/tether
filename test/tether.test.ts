@@ -419,6 +419,83 @@ describe("vacuous passes", () => {
   });
 });
 
+describe("check on a ratchet below its baseline", () => {
+  const files = (counts: string) => ({
+    "tether.config.yaml": "repos: { app: ./app }\n",
+    "app/.keep": "",
+    "base.json": '{"a":2,"b":1,"c":1,"d":1,"e":1}',
+    "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: ratchet, measure: "echo '${counts}'", baseline: base.json }`),
+  });
+  const run = (root: string, ...args: string[]) => spawnSync(process.execPath, [cli, "check", ...args], { cwd: root, encoding: "utf8" });
+
+  test("a pass says which numbers dropped, and where to look", () => {
+    const root = contextRepo(files('{\\"a\\":1}'));
+    const text = run(root);
+    assert.equal(text.status, 0);
+    assert.match(text.stdout, /ok {3}R-1 .*\n +below the baseline: a 2 -> 1, b 1 -> 0, c 1 -> 0 and 2 more\. `tether ratchet` shows whether it can go down/);
+    assert.match(JSON.parse(run(root, "--json").stdout).items[0].hint, /^below the baseline: a 2 -> 1/);
+  });
+
+  test("a pass at the baseline has no hint", () => {
+    const root = contextRepo(files('{\\"a\\":2,\\"b\\":1,\\"c\\":1,\\"d\\":1,\\"e\\":1}'));
+    assert.doesNotMatch(run(root).stdout, /baseline/);
+    assert.ok(!("hint" in JSON.parse(run(root, "--json").stdout).items[0]));
+  });
+});
+
+describe("check on a repo that is not there", () => {
+  const verifier = "{ kind: command, run: 'true' }";
+  const run = (root: string, ...args: string[]) => {
+    const result = spawnSync(process.execPath, [cli, "check", "--json", ...args], { cwd: root, encoding: "utf8" });
+    return { status: result.status, items: JSON.parse(result.stdout).items as Array<{ rule: string; outcome: string; detail: string }> };
+  };
+
+  test("a missing checkout is unavailable and exits 3, with and without --changed", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { app: ./app, gone: ./gone }\n",
+      "app/.keep": "",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app, gone]\nverifier: ${verifier}`),
+    });
+    for (const args of [[], ["--changed"]]) {
+      const { status, items } = run(root, ...args);
+      assert.deepEqual(items.map((i) => i.outcome), ["pass", "unavailable"]);
+      assert.match(items[1]!.detail, /repo path not found: .*gone \(use --repo-path gone=<dir>/);
+      assert.equal(status, 3);
+    }
+    assert.equal(run(root, "--repo", "app").status, 0);
+    assert.equal(run(root, "--repo-path", "gone=app").status, 0);
+  });
+
+  test("a repo the config does not name exits 3", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { app: ./app }\n",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [typo]\nverifier: ${verifier}`),
+    });
+    const { status, items } = run(root);
+    assert.equal(items[0]!.outcome, "unavailable");
+    assert.equal(status, 3);
+  });
+
+  test("a violation elsewhere still exits 1", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { app: ./app, gone: ./gone }\n",
+      "app/.keep": "",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app, gone]\nverifier: { kind: command, run: 'exit 1' }`),
+    });
+    assert.equal(run(root).status, 1);
+  });
+
+  test("a rule that people check needs no checkout", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { gone: ./gone }\n",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [gone]\nverifier: { kind: manual, how: ask }`),
+    });
+    const { status, items } = run(root);
+    assert.equal(items[0]!.outcome, "manual");
+    assert.equal(status, 0);
+  });
+});
+
 describe("check --changed", () => {
   test("a repo that is a folder of a larger git repo: its changes are seen", () => {
     const root = contextRepo({

@@ -369,9 +369,13 @@ describe("check --context-ref", () => {
     const root = contextRepo();
     const base = git(root, "rev-parse", "HEAD");
     git(root, "checkout", "-qb", "work");
-    write(root, { "app/a.txt": "BAD\n", "rules/1.md": null, "verifiers/check.mjs": "process.exit(0);\n", "tether.config.yaml": "repos: {}\n" });
+    write(root, { "app/a.txt": "BAD\n", "rules/1.md": null, "verifiers/check.mjs": "process.exit(0);\n" });
     commit(root);
     assert.equal(run(root, "check", "--json").status, 0);
+    // Dropping the repos as well does not pass by itself: the rules that are left have nothing to look at.
+    write(root, { "tether.config.yaml": "repos: {}\n" });
+    commit(root);
+    assert.equal(run(root, "check", "--json").status, 3);
     const result = run(root, "check", "--context-ref", "main", "--json");
     assert.equal(result.status, 1, result.stderr);
     const { items, provenance } = JSON.parse(result.stdout);

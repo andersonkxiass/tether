@@ -11,8 +11,11 @@ export interface CheckItem {
   /** As the rule writes it: a handle, `role:<role>`, or free text without a team file. */
   owner: string;
   repo: string;
+  /** skipped: `changedSince` was given and nothing the rule watches changed. A repo that is not there is unavailable. */
   outcome: Outcome | "skipped";
   detail: string;
+  /** Worth knowing about a pass: see RunResult. */
+  hint?: string;
 }
 
 export interface CheckOptions {
@@ -32,13 +35,18 @@ export async function check(config: Config, rules: Rule[], options: CheckOptions
     for (const repo of rule.scope) {
       if (onlyRepos.length > 0 && !onlyRepos.includes(repo)) continue;
       const base = { rule: rule.id, title: rule.title, owner: rule.owner, repo };
+      // People check these, so there is nothing to run and no checkout to need.
+      if (rule.verifier.kind === "manual" && !existsSync(config.repos.get(repo) ?? "")) {
+        items.push({ ...base, outcome: "manual", detail: rule.verifier.how ?? "" });
+        continue;
+      }
       const repoPath = config.repos.get(repo);
       if (!repoPath) {
-        items.push({ ...base, outcome: "skipped", detail: `repo "${repo}" is not configured` });
+        items.push({ ...base, outcome: "unavailable", detail: `repo "${repo}" is not configured` });
         continue;
       }
       if (!existsSync(repoPath)) {
-        items.push({ ...base, outcome: "skipped", detail: `repo path not found: ${repoPath} (use --repo-path ${repo}=<dir>)` });
+        items.push({ ...base, outcome: "unavailable", detail: `repo path not found: ${repoPath} (use --repo-path ${repo}=<dir>, or --repo to check only the repos that are here)` });
         continue;
       }
       const since = options.changedSince;
