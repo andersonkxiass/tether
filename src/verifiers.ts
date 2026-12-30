@@ -8,7 +8,7 @@ import type { RatchetVerifier, Verifier } from "./schema.ts";
  * pass: the verifier ran and found nothing.
  * violation: the verifier ran and reported the rule broken.
  * error: the verifier itself failed (crash, bad input, timeout).
- * unavailable: the tool the verifier needs is not installed.
+ * unavailable: something the verifier needs is not there: a tool, a precondition or the repo itself.
  * manual: the rule is checked by people, not run.
  * vacuous: the verifier passed but said it had nothing to check (`vacuous_if`).
  */

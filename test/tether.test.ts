@@ -419,6 +419,59 @@ describe("vacuous passes", () => {
   });
 });
 
+describe("check on a repo that is not there", () => {
+  const verifier = "{ kind: command, run: 'true' }";
+  const run = (root: string, ...args: string[]) => {
+    const result = spawnSync(process.execPath, [cli, "check", "--json", ...args], { cwd: root, encoding: "utf8" });
+    return { status: result.status, items: JSON.parse(result.stdout).items as Array<{ rule: string; outcome: string; detail: string }> };
+  };
+
+  test("a missing checkout is unavailable and exits 3, with and without --changed", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { app: ./app, gone: ./gone }\n",
+      "app/.keep": "",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app, gone]\nverifier: ${verifier}`),
+    });
+    for (const args of [[], ["--changed"]]) {
+      const { status, items } = run(root, ...args);
+      assert.deepEqual(items.map((i) => i.outcome), ["pass", "unavailable"]);
+      assert.match(items[1]!.detail, /repo path not found: .*gone \(use --repo-path gone=<dir>/);
+      assert.equal(status, 3);
+    }
+    assert.equal(run(root, "--repo", "app").status, 0);
+    assert.equal(run(root, "--repo-path", "gone=app").status, 0);
+  });
+
+  test("a repo the config does not name exits 3", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { app: ./app }\n",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [typo]\nverifier: ${verifier}`),
+    });
+    const { status, items } = run(root);
+    assert.equal(items[0]!.outcome, "unavailable");
+    assert.equal(status, 3);
+  });
+
+  test("a violation elsewhere still exits 1", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { app: ./app, gone: ./gone }\n",
+      "app/.keep": "",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app, gone]\nverifier: { kind: command, run: 'exit 1' }`),
+    });
+    assert.equal(run(root).status, 1);
+  });
+
+  test("a rule that people check needs no checkout", () => {
+    const root = contextRepo({
+      "tether.config.yaml": "repos: { gone: ./gone }\n",
+      "rules/r.md": rule(`id: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [gone]\nverifier: { kind: manual, how: ask }`),
+    });
+    const { status, items } = run(root);
+    assert.equal(items[0]!.outcome, "manual");
+    assert.equal(status, 0);
+  });
+});
+
 describe("check --changed", () => {
   test("a repo that is a folder of a larger git repo: its changes are seen", () => {
     const root = contextRepo({

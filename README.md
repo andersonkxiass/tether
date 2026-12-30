@@ -93,7 +93,8 @@ and lets each rule use the right tool: Semgrep, a test, a model-based oracle, or
 | `tether rules` | Rules with their owners, verifiers and resolved repo paths, for tools built on tether | never |
 
 Exit codes: `0` clean, `1` findings, `2` usage or config error, `3` a verifier could not run
-(crashed, timed out, or its tool is not installed).
+(crashed, timed out, its tool is not installed, or the repo is not checked out). In CI that checks out
+only some of the repos, name them with `--repo`.
 
 Options: `--config <file>`, `--repo <name>` (repeatable), `--repo-path <name=dir>` (repeatable,
 for CI checkouts), `--rule <id>` (repeatable: check, gaps, ratchet, rules), `--changed` /
