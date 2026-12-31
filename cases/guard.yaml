@@ -1,0 +1,256 @@
+about: guard lists what made the context weaker than it was at the base, for rules, verifiers, fixtures, baselines and the config.
+files:
+  tether.config.yaml: |
+    repos: { app: ./app, web: ./web }
+    protect: ['.github/**']
+  rules/1.md: |
+    ---
+    id: R-1
+    title: no BAD
+    owner: t
+    status: active
+    review_by: 2099-01-01
+    scope: [app, web]
+    watch: ["src/**"]
+    verifier: { kind: command, run: "sh verifiers/check.sh {target}", paths: a.txt }
+    fixtures: { violating: fixtures/bad, conforming: fixtures/good }
+    mutants: [mutants/a.patch]
+    ---
+    Why.
+  rules/2.md: |
+    ---
+    id: R-2
+    title: debt
+    owner: t
+    status: active
+    scope: [app]
+    verifier: { kind: ratchet, measure: "cat {target}", baseline: base.json, paths: counts.json }
+    ---
+  verifiers/check.sh: |
+    if grep -q BAD "$1"; then exit 1; fi
+  fixtures/bad/a.txt: BAD
+  fixtures/good/a.txt: ok
+  mutants/a.patch: patch
+  base.json: '{ "x": 5 }'
+  .github/ci.yml: "run: tether check"
+  notes.md: prose
+  app/a.txt: ok
+  app/counts.json: '{ "x": 5 }'
+  web/a.txt: ok
+cases:
+  - name: additions, prose, titles and a lower baseline are fine
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          rules/1.md:
+            'title: no BAD': 'title: Never BAD'
+            '[mutants/a.patch]': '[mutants/a.patch, mutants/b.patch]'
+      - write:
+          mutants/b.patch: more
+          base.json: '{ "x": 4 }'
+          notes.md: new prose
+          app/a.txt: BAD
+          rules/3.md: |
+            ---
+            id: R-3
+            title: debt
+            owner: t
+            status: active
+            scope: [app]
+            verifier: { kind: ratchet, measure: "cat {target}", baseline: base.json, paths: counts.json }
+            ---
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+  - name: a rule removed
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write: { rules/1.md: null, verifiers/check.sh: null }
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-1, kind: rule, message: 'the rule was removed' }
+  - name: a rule deactivated
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit: { rules/1.md: { 'status: active': 'status: draft' } }
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-1, kind: rule, message: 'status went from active to draft' }
+  - name: a rule made invalid
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit: { rules/1.md: { "mutants: [mutants/a.patch]\n": "mutants: [mutants/a.patch]\ntypo: 1\n" } }
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-1, kind: rule, message: 'rules/1.md is no longer a valid rule' }
+  - name: fields loosened
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          rules/1.md:
+            '[app, web]': '[app]'
+            'sh verifiers/check.sh {target}': 'true {target}'
+            '["src/**"]': '["src/a/**"]'
+            "review_by: 2099-01-01\n": ''
+            'violating: fixtures/bad, ': ''
+            "mutants: [mutants/a.patch]\n": ''
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-1, kind: fixture, message: 'violating fixture no longer listed: fixtures/bad' }
+              - { rule: R-1, kind: mutant, message: 'mutant no longer listed: mutants/a.patch' }
+              - { rule: R-1, kind: review, message: 'no longer has a review date' }
+              - { rule: R-1, kind: scope, message: 'no longer applies to web' }
+              - { rule: R-1, kind: verifier, message: 'the verifier definition changed' }
+              - { rule: R-1, kind: watch, message: 'watches different files, so check --changed may skip it' }
+  - name: 'files behind a rule: the verifier, fixtures and mutants'
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write:
+          verifiers/check.sh: exit 0
+          fixtures/bad/a.txt: BAD BAD
+          fixtures/good/b.txt: new
+          mutants/a.patch: null
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-1, kind: file, message: 'changed: fixtures/bad/a.txt' }
+              - { rule: R-1, kind: file, message: 'changed: verifiers/check.sh' }
+              - { rule: R-1, kind: file, message: 'deleted: mutants/a.patch' }
+              - { rule: R-1, kind: fixture, message: 'file added to the conforming fixture: fixtures/good/b.txt' }
+  - name: what a JavaScript verifier imports and reads is behind the rule too
+    files:
+      verifiers/check.mjs: |
+        import { word } from "./lib.mjs";
+      verifiers/lib.mjs: |
+        import { readFileSync } from "node:fs";
+        export const word = JSON.parse(readFileSync(new URL("../models/word.json", import.meta.url), "utf8"));
+      models/word.json: '"BAD"'
+    steps:
+      - edit: { rules/1.md: { sh verifiers/check.sh: node verifiers/check.mjs } }
+      - { git: init -q }
+      - { commit: init }
+      - write: { verifiers/lib.mjs: "export const word = 'x';", models/word.json: '"WORSE"' }
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-1, kind: file, message: 'changed: verifiers/lib.mjs' }
+              - { rule: R-1, kind: file, message: 'changed: models/word.json' }
+  - name: a baseline raised or given a new key
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write: { base.json: '{ "x": 6, "y": 1 }' }
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: R-2, kind: baseline, message: 'x went up from 5 to 6' }
+              - { rule: R-2, kind: baseline, message: 'y went up from 0 to 1' }
+  - name: 'config: a repo moved, protect dropped, a protected file changed'
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write: { tether.config.yaml: "repos: { app: ./app, web: ./app }\n", .github/ci.yml: "run: true" }
+      - run: guard --json
+        exit: 1
+        json:
+          losses:
+            $unordered:
+              - { rule: null, kind: config, message: 'protect no longer covers .github/**' }
+              - { rule: null, kind: config, message: 'repo web points somewhere else' }
+              - { rule: null, kind: file, message: 'changed: .github/ci.yml' }
+  - name: an expect changed or dropped, but not one added
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit: { rules/1.md: { "mutants: [mutants/a.patch]\n": "mutants: [mutants/a.patch]\nexpect: { fixtures/bad: audit }\n" } }
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+      - { commit: expect }
+      - edit: { rules/1.md: { "fixtures/bad: audit": "fixtures/bad: a" } }
+      - { run: guard --json, exit: 1, json: { losses: [{ rule: R-1, kind: expect }] } }
+      - edit: { rules/1.md: { "expect: { fixtures/bad: a }\n": "" } }
+      - { run: guard --json, exit: 1, json: { losses: [{ rule: R-1, kind: expect }] } }
+  - name: one edit to a file that many rules use is one line of text, and one loss per rule in JSON
+    steps:
+      - write:
+          rules/3.md: |
+            ---
+            id: R-3
+            title: same verifier
+            owner: t
+            status: active
+            scope: [app]
+            verifier: { kind: command, run: "sh verifiers/check.sh {target}", paths: a.txt }
+            ---
+      - { git: init -q }
+      - { commit: init }
+      - write: { verifiers/check.sh: exit 0 }
+      - run: guard --json
+        exit: 1
+        json: { losses: { $unordered: [{ rule: R-1, message: "changed: verifiers/check.sh" }, { rule: R-3, message: "changed: verifiers/check.sh" }] } }
+      - { run: guard, exit: 1, stdout: { contains: ["R-1, R-3: changed: verifiers/check.sh", "1 finding(s)"] } }
+  - name: --base compares with where the branch started, and leaves the checkout as it was
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - { git: checkout -qb work }
+      - { commit: weaken, files: { verifiers/check.sh: exit 0 } }
+      - { git: checkout -q main }
+      - commit: a rule added on main after the branch left it
+        files: { rules/9.md: "---\nid: R-9\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: manual }\n---\n" }
+      - { git: checkout -q work }
+      - { run: guard --base main, exit: 1, stdout: { contains: "R-1: changed: verifiers/check.sh", lacks: R-9 } }
+      - { git: status --porcelain, stdout: "" }
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+  - name: a context in a subfolder of its git repo
+    files:
+      ctx/tether.config.yaml: "repos: { app: ../app }\n"
+      ctx/base.json: '{ "x": 5 }'
+      ctx/rules/2.md: "---\nid: R-2\ntitle: debt\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: ratchet, measure: 'cat {target}', baseline: base.json, paths: counts.json }\n---\n"
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write: { ctx/base.json: '{ "x": 9 }' }
+      - { run: guard --json, in: ctx, exit: 1, json: { losses: [{ rule: R-2, kind: baseline, message: x went up from 5 to 9 }] } }
+      - { run: guard --base nope, in: ctx, exit: 2 }
+  - name: a context without git history cannot be compared
+    steps:
+      - { run: guard, exit: 2 }
+  - name: "check --context-ref: a weakened context cannot pass code that its base rejects"
+    steps:
+      - { git: init -q }
+      - { commit: init, as: base }
+      - { git: checkout -qb work }
+      - { commit: weaken, files: { app/a.txt: BAD, rules/1.md: null, verifiers/check.sh: exit 0 } }
+      - { run: check --json, exit: 0 }
+      # Dropping the repos as well does not pass by itself: the rules that are left have nothing to look at.
+      - { commit: drop the repos, files: { tether.config.yaml: "repos: {}\n" } }
+      - { run: check --json, exit: 3 }
+      - run: check --context-ref main --json
+        exit: 1
+        json:
+          items: [{ rule: R-1, repo: app, outcome: violation }, { rule: R-1, repo: web, outcome: pass }, { rule: R-2, repo: app, outcome: pass }]
+          provenance: { context: { commit: "${base}", dirty: false } }
+      - { run: check --context-ref main, exit: 1, stdout: { contains: "Context-Ref: root@${base:12}" } }
+      - { run: check --context-ref nope, exit: 2 }

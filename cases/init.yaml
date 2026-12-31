@@ -1,0 +1,16 @@
+about: init starts a context repo that works on the first run.
+cases:
+  - name: the starter rule lints clean and is caught by its fixtures
+    needs: [node]
+    steps:
+      - { run: init ctx, exit: 0, stdout: { contains: "created in ${root}/ctx" } }
+      - { run: lint --json, in: ctx, exit: 0, json: { rules: 1, issues: [] } }
+      - { run: gaps --json, in: ctx, exit: 0, json: { items: [{ verdict: caught }] } }
+      - { run: rules --json, in: ctx, exit: 0, json: { rules: [{ owners: [{ handle: your-name }] }] } }
+  - name: refuses a folder that already has a config, or a file it would overwrite
+    files: { a/tether.config.yaml: "repos: {}\n", b/TEAM.md: mine }
+    steps:
+      - { run: init a, exit: 2 }
+      - { read: a/tether.config.yaml, text: "repos: {}" }
+      - { run: init b, exit: 2, stderr: { contains: TEAM.md } }
+      - { read: b/TEAM.md, text: mine }

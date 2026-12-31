@@ -1,0 +1,130 @@
+about: report puts what the other commands find on one page, and compares it with an earlier one.
+files:
+  tether.config.yaml: |
+    repos: { api: ./api }
+  api/a.txt: x
+  bad/a.txt: x
+  base.json: '{ "a": 5 }'
+  rules/1.md: |
+    ---
+    id: T-1
+    title: "T-1 a|b"
+    owner: ana
+    status: active
+    scope: [api]
+    review_by: ${today-10}
+    verifier: { kind: command, run: "echo broken; false {target}" }
+    fixtures: { violating: bad }
+    ---
+  rules/2.md: |
+    ---
+    id: T-2
+    title: two
+    owner: ana
+    status: active
+    scope: [api]
+    verifier: { kind: command, run: "true {target}" }
+    fixtures: { violating: bad }
+    ---
+  rules/3.md: |
+    ---
+    id: T-3
+    title: three
+    owner: ana
+    status: active
+    scope: [api]
+    verifier: { kind: command, run: "true {target}", requires: [no-such-tool-xyz] }
+    fixtures: { violating: bad }
+    ---
+  rules/4.md: |
+    ---
+    id: T-4
+    title: four
+    owner: ana
+    status: active
+    scope: [api]
+    verifier: { kind: ratchet, measure: 'cat measured.json # {target}', baseline: base.json }
+    ---
+  measured.json: '{ "a": 3 }'
+cases:
+  - name: collects what the other commands find, and findings exit 0
+    steps:
+      - run: report --json
+        exit: 0
+        json:
+          date: "${today}"
+          coverage: { total: { scope: all, active: 4, executable: 4, proven: 1, unjudged: 1, manual: 0 } }
+          check: [{ outcome: violation }, { outcome: pass }, { outcome: unavailable }, { outcome: pass }]
+          gaps: [{ verdict: caught }, { verdict: gap }, { verdict: unavailable }, { verdict: untested }]
+          ratchets: [{ rule: T-4, status: tightenable, measured: 3, allowed: 5 }]
+          reviews: [{ rule: T-1, days: -10 }]
+          registryIssues: []
+  - name: Markdown names what did not run, and escapes titles
+    steps:
+      - run: report
+        exit: 0
+        stdout:
+          contains:
+            - "| Rules with a proven verifier | 1 of 4 (25%) |"
+            - '| T-1 | api | ana | T-1 a\|b |'
+            - "| T-3 | check in api | unavailable | no-such-tool-xyz is not installed |"
+            - "| T-4 | tightenable | 3 | 5 |"
+            - "10 day(s) overdue"
+  - name: --out writes the file and prints nothing
+    steps:
+      - { run: report --format json --out r.json, exit: 0, stdout: "" }
+      - { read: r.json, json: { schemaVersion: 1, ratchets: [{ rule: T-4 }] } }
+      - { run: report --out r.md, exit: 0, stdout: "" }
+      - { read: r.md, text: { contains: "# Rule report: root" } }
+  - name: options that contradict each other or that report does not take
+    steps:
+      - { run: report --format html, exit: 2 }
+      - { run: report --json --format md, exit: 2 }
+      - { run: report --rule T-1, exit: 2 }
+      - { run: report --repo api, exit: 2 }
+  - name: a rule file that cannot be read is a finding, since every number leaves it out
+    files: { rules/broken.md: "---\nid: nope\n---\n" }
+    steps:
+      - { run: report, exit: 1, stdout: { contains: "error(s) in rule files" } }
+      - { run: coverage, exit: 1 }
+  - name: --since shows what changed, and never calls a check that stopped running a fix
+    files:
+      rules/1.md: "---\nid: R-1\ntitle: R-1\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'false {target}' }\n---\n"
+      rules/2.md: "---\nid: R-2\ntitle: R-2\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'false {target}' }\n---\n"
+      rules/3.md: "---\nid: R-3\ntitle: R-3\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'true {target}' }\n---\n"
+      rules/4.md: "---\nid: R-4\ntitle: R-4\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: ratchet, measure: 'cat measured.json # {target}', baseline: base.json }\n---\n"
+      measured.json: '{ "a": 5 }'
+    steps:
+      - { run: report --format json --out r.json, exit: 0 }
+      - { run: report --since r.json, exit: 0, stdout: { contains: "Nothing changed." } }
+      - write:
+          rules/1.md: "---\nid: R-1\ntitle: R-1\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'true {target}' }\nfixtures: { violating: bad }\n---\n"
+          rules/2.md: "---\nid: R-2\ntitle: R-2\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'false {target}', requires: [no-such-tool-xyz] }\n---\n"
+          rules/3.md: "---\nid: R-3\ntitle: R-3\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'false {target}' }\n---\n"
+          rules/5.md: "---\nid: R-5\ntitle: R-5\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+          measured.json: '{ "a": 2 }'
+          base.json: '{ "a": 3 }'
+      - run: report --since r.json
+        exit: 0
+        stdout: { contains: ["| Violations | 2 | 1 | -1 |", "| R-2 | api | violation | unavailable |"] }
+      # --out over the file it compares with: that is read first.
+      - { run: report --since r.json --format json --out r.json, exit: 0 }
+      - read: r.json
+        json:
+          changes:
+            checks:
+              - { $only: { rule: R-1, repo: api, from: violation, to: pass } }
+              - { $only: { rule: R-2, repo: api, from: violation, to: unavailable } }
+              - { $only: { rule: R-3, repo: api, from: pass, to: violation } }
+              - { $only: { rule: R-5, repo: api, from: null, to: manual } }
+            gaps: [{ rule: R-1, from: untested, to: gap }, { rule: R-5, from: null, to: manual }]
+            ratchets: [{ rule: R-4, measured: { from: 5, to: 2 }, allowed: { from: 5, to: 3 } }]
+  - name: --since with a file that is not a report, or one with another schema
+    files: { x.json: "{}", bad.json: nope }
+    steps:
+      - { run: report --since x.json, exit: 2 }
+      - { run: report --since bad.json, exit: 2 }
+      - { run: report --since missing.json, exit: 2 }
+      - { run: report --format json --out r.json, exit: 0 }
+      - edit: { r.json: { '"schemaVersion": 1': '"schemaVersion": 9' } }
+      - { run: report --since r.json, exit: 2 }

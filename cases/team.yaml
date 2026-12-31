@@ -1,0 +1,81 @@
+about: Owners, with and without a team file.
+files:
+  tether.config.yaml: |
+    team: TEAM.md
+    repos: { api: ./api }
+  TEAM.md: |
+    ---
+    people:
+      - handle: ana
+        roles: [backend, lead]
+        accounts: { github: ana-gh, jira: acc-1 }
+      - { handle: bo, roles: [backend] }
+    ---
+    Who is who.
+  api/a.txt: x
+  rules/a.md: |
+    ---
+    id: T-1
+    title: bad
+    owner: role:backend
+    status: active
+    scope: [api]
+    verifier: { kind: command, run: 'echo broken; false {target}' }
+    ---
+  rules/b.md: |
+    ---
+    id: T-2
+    title: good
+    owner: ana
+    status: active
+    scope: [api]
+    verifier: { kind: command, run: 'true {target}' }
+    ---
+cases:
+  - name: "lint: an owner is a handle or role:<role> from the team file"
+    files:
+      rules/a.md: "---\nid: T-1\ntitle: a\nowner: ana\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+      rules/b.md: "---\nid: T-2\ntitle: b\nowner: role:backend\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+      rules/c.md: "---\nid: T-3\ntitle: c\nowner: carla\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+      rules/d.md: "---\nid: T-4\ntitle: d\nowner: role:design\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+    steps:
+      - run: lint --json
+        exit: 1
+        json:
+          issues:
+            $unordered:
+              - { severity: error, message: "T-3: owner is not in the team file: carla" }
+              - { severity: error, message: "T-4: nobody in the team file has role design" }
+  - name: "lint: a broken team file is one error, not one per rule"
+    files:
+      TEAM.md: "---\npeople:\n  - { handle: ana, roles: [x] }\n  - { handle: ana, roles: [y] }\n---\n"
+      rules/a.md: "---\nid: T-1\ntitle: a\nowner: nobody\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+      rules/b.md: null
+    steps:
+      - { run: lint --json, exit: 1, json: { issues: [{ severity: error, file: TEAM.md, message: "TEAM.md: duplicate handle ana" }] } }
+  - name: no team in the config, so owner stays free text
+    files:
+      tether.config.yaml: "repos: { api: ./api }\n"
+      rules/b.md: null
+    steps:
+      - { run: lint --json, exit: 0, json: { issues: [{ severity: warning }] } }
+      - { run: rules, exit: 0, stdout: { contains: "role:backend  bad" } }
+      - { run: rules --json, exit: 0, json: { rules: [{ owner: "role:backend", owners: { $absent: true } }] } }
+  - name: rules --json resolves owners to people
+    steps:
+      - run: rules --json --rule T-1
+        exit: 0
+        json:
+          rules:
+            - owners:
+                - { $only: { handle: ana, roles: [backend, lead], accounts: { github: ana-gh, jira: acc-1 } } }
+                - { handle: bo, roles: [backend] }
+      - { run: rules, exit: 0, stdout: { contains: ["role:backend (ana, bo)  bad", "ana                     good"] } }
+  - name: check names the owner of a violation only, and --json of every item
+    steps:
+      - run: check
+        exit: 1
+        stdout:
+          contains: "FAIL T-1 [api] bad\n       owner: role:backend (ana, bo)\n       broken"
+          lacks: "owner: ana"
+      - { run: check --json, exit: 1, json: { items: [{ owner: "role:backend" }, { owner: ana }] } }

@@ -1,0 +1,109 @@
+about: Options, exit codes and the JSON envelope that every command shares.
+files:
+  tether.config.yaml: |
+    repos: { api: ./api, web: ./web }
+    decisions: decisions/*.md
+    docs: docs/*.md
+  api/a.txt: x
+  web/a.txt: x
+  rules/1.md: |
+    ---
+    id: R-1
+    title: first
+    owner: ana
+    status: active
+    scope: [api, web]
+    verifier: { kind: command, run: 'true {target}' }
+    ---
+  rules/2.md: |
+    ---
+    id: R-2
+    title: second
+    owner: ana
+    status: active
+    scope: [api]
+    verifier: { kind: command, run: 'true {target}' }
+    ---
+  rules/README.md: |
+    # Prose without frontmatter is not a rule
+cases:
+  - name: help and version are not errors, and no command is
+    steps:
+      - { run: --help, exit: 0, stdout: { contains: "Usage: tether <command> [options]" } }
+      - { run: help, exit: 0, stdout: { contains: "Usage: tether <command> [options]" } }
+      - { run: --version, exit: 0, stdout: { contains: "." } }
+      - { run: "", exit: 2 }
+  - name: a command or an option that does not exist is a usage error
+    steps:
+      - { run: chekc, exit: 2, stderr: { contains: 'unknown command "chekc"' } }
+      - { run: check --chnaged, exit: 2 }
+  - name: a missing or broken config is a usage error
+    files: { tether.config.yaml: null }
+    steps:
+      - { run: check, exit: 2, stderr: { contains: "no tether.config.yaml found" } }
+      - { run: check --config gone.yaml, exit: 2, stderr: { contains: "config not found" } }
+      - write: { tether.config.yaml: "repos: [" }
+      - { run: check, exit: 2, stderr: { contains: "invalid YAML" } }
+      - write: { tether.config.yaml: "repoz: {}\n" }
+      - { run: check, exit: 2, stderr: { contains: repoz } }
+  - name: the config is found from a folder below it, or named with --config
+    files: { rules/deep/.keep: "", elsewhere/.keep: "" }
+    steps:
+      - { run: rules --json, in: rules/deep, exit: 0, json: { root: "${root}", rules: [{ id: R-1 }, { id: R-2 }] } }
+      - { run: rules --json --config ../tether.config.yaml, in: elsewhere, exit: 0, json: { root: "${root}", rules: [{ id: R-1 }, { id: R-2 }] } }
+  - name: a repo or rule nobody knows is a usage error
+    steps:
+      - { run: check --repo nope, exit: 2, stderr: { contains: 'unknown repo "nope"' } }
+      - { run: gaps --rule NOPE-1, exit: 2, stderr: { contains: "unknown rule NOPE-1" } }
+      - { run: check --repo-path api, exit: 2 }
+  - name: an option that a command would ignore is a usage error, not a silent pass
+    steps:
+      - { run: check --strict, exit: 2 }
+      - { run: lint --show-values, exit: 2 }
+      - { run: check --suggest, exit: 2 }
+      - { run: check --since r.json, exit: 2 }
+      - { run: gaps --context-ref main, exit: 2 }
+      - { run: assumptions --rule R-1, exit: 2 }
+      - { run: assumptions --repo api, exit: 2 }
+  - name: --rule and --repo narrow what runs
+    steps:
+      - run: check --json
+        exit: 0
+        json: { items: [{ rule: R-1, repo: api }, { rule: R-1, repo: web }, { rule: R-2, repo: api }] }
+      - { run: check --json --rule R-2, exit: 0, json: { items: [{ rule: R-2, repo: api }] } }
+      - { run: check --json --repo web, exit: 0, json: { items: [{ rule: R-1, repo: web }] } }
+      - run: check --json --rule R-1 --rule R-2 --repo api
+        exit: 0
+        json: { items: [{ rule: R-1, repo: api }, { rule: R-2, repo: api }] }
+  - name: rules lists every rule with its file, and each repo with its absolute path
+    steps:
+      - run: rules --json
+        exit: 0
+        json:
+          root: "${root}"
+          repos: { $only: { api: "${root}/api", web: "${root}/web" } }
+          rules:
+            - { id: R-1, title: first, owner: ana, status: active, scope: [api, web], file: rules/1.md, verifier: { kind: command } }
+            - { id: R-2, file: rules/2.md }
+      - run: rules --json --repo-path api=web
+        exit: 0
+        json: { repos: { api: "${root}/web" } }
+  - name: every --json output carries schemaVersion 1
+    files: { docs/a.md: "# A\n" }
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - { run: lint --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: coverage --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: check --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: gaps --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: ratchet --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: report --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: assumptions --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: guard --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: map --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: map --suggest --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: docs --base main --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: budget --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: index --json, exit: 0, json: { schemaVersion: 1 } }
+      - { run: rules --json, exit: 0, json: { schemaVersion: 1 } }

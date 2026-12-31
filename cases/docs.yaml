@@ -1,0 +1,178 @@
+about: docs finds code that changed without the document that describes it.
+files:
+  app/src/pay/a.ts: "1"
+  app/src/other.ts: "1"
+  ctx/tether.config.yaml: |
+    repos: { app: ../app }
+    docs: docs/*.md
+  ctx/docs/pay.md: |
+    ---
+    covers: { app: src/pay/** }
+    ---
+    # Pay
+  ctx/docs/x.md: |
+    # X
+cases:
+  - name: only commits to covered code need a trailer
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: other, in: app, files: { src/other.ts: "2" } }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [] } }
+      - { commit: pay, in: app, files: { src/pay/a.ts: "2" } }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, doc: docs/pay.md, repo: app, files: [src/pay/a.ts] }] } }
+      - { commit: changed back, in: app, files: { src/pay/a.ts: "1" } }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [] } }
+  - name: Docs-Updated passes when the named context commit changes the document, and only once
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: pay docs, in: ctx, as: updated, files: { docs/pay.md: "---\ncovers: { app: src/pay/** }\n---\n# Pay\nnew\n" } }
+      - { commit: "pay\n\nDocs-Updated: ctx@${updated:12}", in: app, files: { src/pay/a.ts: "2" } }
+      - { commit: more, in: app, files: { src/pay/b.ts: "1" } }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [{ status: updated }] } }
+      - { git: checkout -q main, in: app }
+      - { git: merge -q --ff-only work, in: app }
+      - { git: checkout -qb next, in: app }
+      - { commit: "pay again\n\nDocs-Updated: ctx@${updated}", in: app, files: { src/pay/a.ts: "3" } }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: older than the last change } }] } }
+  - name: Docs-Updated is refused for another document, an unknown, unmerged or old commit, or a loose value
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx, as: old }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: x, in: ctx, as: other, files: { docs/x.md: "# X2\n" } }
+      - { git: checkout -qb draft, in: ctx }
+      - { commit: draft, in: ctx, as: unmerged, files: { docs/pay.md: "---\ncovers: { app: src/pay/** }\n---\n# Pay\ndraft\n" } }
+      - { git: checkout -q main, in: ctx }
+      - { commit: "pay\n\nDocs-Updated: ctx@${other}", in: app, files: { src/pay/a.ts: "2" } }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: does not change docs/pay.md } }] } }
+      - { commit: "pay\n\nDocs-Updated: ctx@deadbeefdead", in: app, amend: true }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: no such commit } }] } }
+      - { commit: "pay\n\nDocs-Updated: ctx@${unmerged}", in: app, amend: true }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: not in the branch checked out } }] } }
+      - { commit: "pay\n\nDocs-Updated: ctx@${old}", in: app, amend: true }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: older than the last change } }] } }
+      - { commit: "pay\n\nDocs-Updated: yes", in: app, amend: true }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: write it as } }] } }
+      - { commit: "pay\n\nDocs-Updated: ctx@main", in: app, amend: true }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, detail: { $contains: write it as } }] } }
+  - name: Docs-Unchanged needs a reason, and speaks for its commit and earlier ones only
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: "pay\n\nDocs-Unchanged:", in: app, files: { src/pay/a.ts: "2" } }
+      - { run: docs --base main, in: ctx, exit: 1 }
+      - { commit: "note\n\nDocs-Unchanged: rename only", in: app }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [{ status: unchanged, detail: rename only }] } }
+      - { commit: later, in: app, files: { src/pay/a.ts: "3" } }
+      - { run: docs --base main, in: ctx, exit: 1 }
+  - name: a merged branch is judged by its own commits, and work already on the base is not
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: branch work, in: app }
+      - { commit: "on main, no trailer", in: app, files: { src/pay/main.ts: "1" } }
+      - { git: checkout -q work, in: app }
+      - { git: merge -q --no-edit main, in: app }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [] } }
+      # As GitHub checks out a pull request: a merge of the branch into the base.
+      - { commit: pay, in: app, files: { src/pay/a.ts: "2" } }
+      - { git: checkout -q --detach main, in: app }
+      - { git: merge -q --no-ff --no-edit work, in: app }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing }] } }
+      - { git: checkout -q work, in: app }
+      - { commit: "pay\n\nDocs-Unchanged: no new behavior", in: app, amend: true }
+      - { git: checkout -q --detach main, in: app }
+      - { git: merge -q --no-ff --no-edit work, in: app }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [{ status: unchanged }] } }
+  - name: "document and code in one git repo: changing both is enough"
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - { git: checkout -qb work }
+      - { commit: code, files: { app/src/pay/a.ts: "2" } }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing }] } }
+      - { commit: doc, files: { ctx/docs/pay.md: "---\ncovers: { app: src/pay/** }\n---\n# Pay\nnew\n" } }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [{ status: updated }] } }
+  - name: a document beside the code, named through {repo:app}
+    files: &beside
+      ctx/tether.config.yaml: |
+        repos: { app: ../app }
+        docs: '{repo:app}/docs/*.md'
+      app/docs/pay.md: |
+        ---
+        covers: { app: src/pay/** }
+        ---
+        # Pay
+    steps: &beside-steps
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: code, in: app, as: code, files: { src/pay/a.ts: "2" } }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { items: [{ status: missing, sameRepo: true }] } }
+      - { run: docs --base main, in: ctx, exit: 1, stdout: { contains: in this branch too, lacks: Docs-Updated } }
+      # Amended, so that commit is no longer in the branch.
+      - { commit: "code\n\nDocs-Updated: app@${code}", in: app, amend: true }
+      - { run: docs --base main, in: ctx, exit: 1 }
+      - { commit: doc, in: app, files: { docs/pay.md: "---\ncovers: { app: src/pay/** }\n---\n# Pay\nnew\n" } }
+      - { run: docs --base main --json, in: ctx, exit: 0, json: { items: [{ status: updated }] } }
+  - name: a document beside the code, named through a relative path
+    files:
+      <<: *beside
+      ctx/tether.config.yaml: |
+        repos: { app: ../app }
+        docs: ../app/docs/*.md
+    steps: *beside-steps
+  - name: "{repo:name} follows --repo-path, and a missing repo or unknown name does not pass"
+    files:
+      <<: *beside
+      ctx/tether.config.yaml: |
+        repos: { app: ../gone }
+        docs: '{repo:app}/docs/*.md'
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: code and doc, in: app, files: { src/pay/a.ts: "2", docs/pay.md: "---\ncovers: { app: src/pay/** }\n---\n# Pay\nnew\n" } }
+      - { run: docs --base main --repo-path app=../app --json, in: ctx, exit: 0, json: { items: [{ status: updated }] } }
+      - { run: docs --base main --json, in: ctx, exit: 1, json: { issues: [{ message: { $contains: repo path not found } }] } }
+      - write: { ctx/tether.config.yaml: "repos: { app: ../app }\ndocs: '{repo:nope}/docs/*.md'\n" }
+      - { run: docs --base main, in: ctx, exit: 2 }
+      - write: { ctx/tether.config.yaml: "repos: { app: ../app }\ndocs: 'x/{repo:app}/*.md'\n" }
+      - { run: docs --base main, in: ctx, exit: 2 }
+  - name: what cannot be judged never passes
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: docs, in: ctx, exit: 2 }
+      - { run: docs --base nope, in: ctx, exit: 3 }
+      - write: { ctx/docs/bad.md: "---\ncovers: { nope: src/** }\n---\n" }
+      - { run: docs --base main, in: ctx, exit: 1 }
+      - write: { ctx/docs/bad.md: null, app: null }
+      - { run: docs --base main, in: ctx, exit: 3 }
+      - write: { ctx/tether.config.yaml: "repos: {}\n" }
+      - { run: docs --base main, in: ctx, exit: 2 }
+  - name: guard reports covers that were dropped, not ones that moved to another document
+    steps:
+      - { git: init -q, in: ctx }
+      - { commit: docs, in: ctx }
+      - write: { ctx/docs/pay.md: "# Pay\n" }
+      - { run: guard --json, in: ctx, exit: 1, json: { losses: [{ message: "no document covers src/pay/** in app any more (docs/pay.md did)" }] } }
+      - write: { ctx/docs/x.md: "---\ncovers: { app: src/pay/** }\n---\n# Pay\n" }
+      - { run: guard --json, in: ctx, exit: 0, json: { losses: [] } }

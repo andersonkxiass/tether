@@ -1,0 +1,346 @@
+about: guard lists what made a decision or its assumptions weaker, without showing thresholds, titles or claims.
+files:
+  tether.config.yaml: |
+    decisions: decisions/*.md
+  decisions/1.md: |
+    ---
+    id: DEC-1
+    title: secret-title
+    owner: t
+    status: accepted
+    assumptions:
+      - id: rate
+        claim: secret-claim
+        measure: node measures/rate.mjs {target}
+        data: data/rate
+        needs: { n: { min: 4711 } }
+        holds: { pct: { min: 4712 }, days: { max: 4713 } }
+        judge_from: 2027-03-01
+        review_by: 2027-06-30
+        fixtures: { broken: fixtures/rate/broken, holding: fixtures/rate/holding }
+      - id: ask
+        claim: another-secret
+        how: ask support
+        review_by: 2027-04-30
+    ---
+    Why.
+  decisions/9.md: "---\nid: DEC-9\ntitle: t\nowner: t\nstatus: draft\nassumptions: [{ id: a, claim: c, how: h, review_by: 2027-01-01 }]\n---\n"
+  measures/rate.mjs: |
+    import "./lib.mjs";
+  measures/lib.mjs: |
+    1;
+  fixtures/rate/broken/t.json: "{}"
+  fixtures/rate/holding/t.json: "{}"
+  data/rate/t.json: "{}"
+cases:
+  - name: stricter bounds, earlier dates, claims, prose, data, drafts and additions are fine
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'min: 4712': 'min: 5000, max: 9000'
+            'max: 4713 }': 'max: 9 }, extra: { min: 1 }'
+            '2027-03-01': '2027-02-01'
+            '2027-06-30': '2027-06-01'
+            'secret-claim': 'reworded'
+            'Why.': 'Because.'
+      - write:
+          decisions/9.md: null
+          decisions/10.md: "---\nid: DEC-10\ntitle: t\nowner: t\nstatus: accepted\nassumptions: [{ id: a, claim: c, how: h, review_by: 2027-01-01 }]\n---\n"
+          data/rate/t.json: '{ "new": 1 }'
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+  - name: a file that moved is the same decision
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - { git: mv decisions/1.md decisions/moved.md }
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+  - name: removed
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write:
+          decisions/1.md: null
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'the decision was removed, or the config no longer finds it' }
+  - name: dropped from the config
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write:
+          tether.config.yaml: "repos: {}\n"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'the decision was removed, or the config no longer finds it' }
+  - name: made invalid
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'claim: secret-claim': 'clam: x'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'tether can no longer read a decision in decisions/1.md' }
+  - name: without its assumptions field
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write:
+          decisions/1.md: "---\nid: DEC-1\n---\n"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'tether can no longer read a decision in decisions/1.md' }
+  - name: back to draft
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': 'status: draft'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'status went from accepted to draft' }
+  - name: superseded by nothing
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': 'status: superseded'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'superseded, but no decision replaces it' }
+  - name: superseded by itself
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': "status: superseded\nreplaced_by: DEC-1"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'superseded by DEC-1, which is not another decision' }
+  - name: superseded by a draft
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': "status: superseded\nreplaced_by: DEC-9"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'superseded by DEC-9, which is still a draft' }
+  - name: superseded by one with no assumptions
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': "status: superseded\nreplaced_by: DEC-2"
+      - write:
+          decisions/2.md: "---\nid: DEC-2\ntitle: t\nowner: t\nstatus: accepted\nassumptions: []\n---\n"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'superseded by DEC-2, which has no assumptions' }
+  - name: superseded, through a chain that ends in an accepted decision
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': "status: superseded\nreplaced_by: DEC-2"
+      - write:
+          decisions/2.md: "---\nid: DEC-2\ntitle: t\nowner: t\nstatus: superseded\nreplaced_by: DEC-3\nassumptions: []\n---\n"
+          decisions/3.md: "---\nid: DEC-3\ntitle: t\nowner: t\nstatus: accepted\nassumptions: [{ id: a, claim: c, how: h, review_by: 2027-01-01 }]\n---\n"
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+  - name: superseded in a circle
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'status: accepted': "status: superseded\nreplaced_by: DEC-2"
+      - write:
+          decisions/2.md: "---\nid: DEC-2\ntitle: t\nowner: t\nstatus: superseded\nreplaced_by: DEC-1\nassumptions: []\n---\n"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1, kind: decision, message: 'superseded by DEC-1, which is not another decision' }
+  - name: bounds and dates loosened
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'min: 4711': 'min: 9'
+            'min: 4712': 'min: 4711'
+            'max: 4713': 'max: 4714'
+            '2027-03-01': '2027-03-02'
+            '2027-06-30': '2027-07-01'
+            '2027-04-30': '2028-04-30'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/ask, kind: review, message: 'review_by moved from 2027-04-30 to 2028-04-30' }
+              - { rule: null, decision: DEC-1/rate, kind: review, message: 'judge_from moved from 2027-03-01 to 2027-03-02' }
+              - { rule: null, decision: DEC-1/rate, kind: review, message: 'review_by moved from 2027-06-30 to 2027-07-01' }
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'holds accepts a higher days' }
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'holds accepts a lower pct' }
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'needs changed for n' }
+  - name: a bound swapped for the other side, and a number dropped
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            '{ pct: { min: 4712 }, days: { max: 4713 } }': '{ pct: { max: 4712 } }'
+            'needs: { n: { min: 4711 } }': 'needs: { m: { min: 1 } }'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'holds accepts a lower pct' }
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'holds no longer looks at days' }
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'needs changed for m' }
+              - { rule: null, decision: DEC-1/rate, kind: threshold, message: 'needs changed for n' }
+  - name: an assumption renamed
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'id: rate': 'id: rates'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/rate, kind: assumption, message: 'the assumption was removed' }
+  - name: measured another way
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'rate.mjs {target}': "rate.mjs {target} --x\n    available_if: 'true'"
+            'data: data/rate': 'data: data/other'
+            'how: ask support': 'how: guess'
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/ask, kind: measure, message: 'how changed' }
+              - { rule: null, decision: DEC-1/rate, kind: measure, message: 'available_if changed' }
+              - { rule: null, decision: DEC-1/rate, kind: measure, message: 'data changed' }
+              - { rule: null, decision: DEC-1/rate, kind: measure, message: 'measure changed' }
+  - name: left to a person
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            "measure: node measures/rate.mjs {target}\n    data: data/rate\n    needs: { n: { min: 4711 } }\n    holds: { pct: { min: 4712 }, days: { max: 4713 } }\n    judge_from: 2027-03-01\n": "how: look\n"
+            "    fixtures: { broken: fixtures/rate/broken, holding: fixtures/rate/holding }\n": ''
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/rate, kind: measure, message: 'no longer measured: left to a person' }
+  - name: 'the files behind it: the measure, what it imports, and fixtures'
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write:
+          measures/lib.mjs: 2;
+          measures/rate.mjs: null
+          fixtures/rate/broken/t.json: "[]"
+          fixtures/rate/holding/u.json: "{}"
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/rate, kind: file, message: 'changed: fixtures/rate/broken/t.json' }
+              - { rule: null, decision: DEC-1/rate, kind: file, message: 'changed: measures/lib.mjs' }
+              - { rule: null, decision: DEC-1/rate, kind: file, message: 'deleted: measures/rate.mjs' }
+              - { rule: null, decision: DEC-1/rate, kind: fixture, message: 'file added to the holding fixture: fixtures/rate/holding/u.json' }
+  - name: a fixture dropped
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit:
+          decisions/1.md:
+            'broken: fixtures/rate/broken, ': ''
+      - run: guard --json
+        exit: 1
+        stdout: { lacks: ['471', secret] }
+        json:
+          losses:
+            $unordered:
+              - { rule: null, decision: DEC-1/rate, kind: fixture, message: 'broken fixture no longer listed: fixtures/rate/broken' }
+  - name: a base from before decisions has nothing to lose
+    steps:
+      - write: { tether.config.yaml: "repos: {}\n" }
+      - { git: init -q }
+      - { commit: init }
+      - write: { tether.config.yaml: "decisions: decisions/*.md\n" }
+      - { run: guard --json, exit: 0, json: { losses: [] } }
+  - name: the text names the decision and its assumption
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - edit: { decisions/1.md: { 'min: 4712': 'min: 1' } }
+      - { run: guard, exit: 1, stdout: { contains: ["DEC-1/rate: holds accepts a lower pct", "1 finding(s)"] } }

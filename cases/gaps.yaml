@@ -1,0 +1,143 @@
+about: gaps runs each verifier against its fixtures and mutants, to show whether it catches what it claims.
+files:
+  tether.config.yaml: |
+    repos: { app: ./app }
+  bad/x: bad
+  good/x: good
+cases:
+  - name: the verdict for each kind of verifier, and coverage counts only the proven ones
+    files:
+      app/x: good
+      rules/1.md: "---\nid: R-1\ntitle: right\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: '! grep -rq bad {target}' }\nfixtures: { violating: bad, conforming: good }\n---\n"
+      rules/2.md: "---\nid: R-2\ntitle: never fails\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'true {target}' }\nfixtures: { violating: bad, conforming: good }\n---\n"
+      rules/3.md: "---\nid: R-3\ntitle: always fails\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'false {target}' }\nfixtures: { violating: bad, conforming: good }\n---\n"
+      rules/4.md: "---\nid: R-4\ntitle: crashes\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'exit 2 # {target}' }\nfixtures: { violating: bad, conforming: good }\n---\n"
+      rules/5.md: "---\nid: R-5\ntitle: cannot run\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'false {target}', requires: [no-such-tool-xyz] }\nfixtures: { violating: bad }\n---\n"
+      rules/6.md: "---\nid: R-6\ntitle: untested\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'true {target}' }\nfixtures: { conforming: good }\n---\n"
+      rules/7.md: "---\nid: R-7\ntitle: people\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: manual }\n---\n"
+      rules/8.md: "---\nid: R-8\ntitle: draft\nowner: t\nstatus: draft\nscope: [app]\nverifier: { kind: command, run: 'true {target}' }\nfixtures: { violating: bad }\n---\n"
+    steps:
+      - run: gaps --json
+        exit: 1
+        json:
+          items:
+            - rule: R-1
+              verdict: caught
+              cases:
+                - { kind: fixture, source: bad, expect: violation, outcome: violation, ok: true }
+                - { kind: fixture, source: good, expect: pass, outcome: pass, ok: true }
+            - { rule: R-2, verdict: gap, cases: [{ outcome: pass, ok: false }, { ok: true }] }
+            - { rule: R-3, verdict: false-positive, cases: [{ ok: true }, { outcome: violation, ok: false }] }
+            - { rule: R-4, verdict: error }
+            - { rule: R-5, verdict: unavailable }
+            - { rule: R-6, verdict: untested }
+            - { rule: R-7, verdict: manual, cases: [] }
+      - { run: gaps --rule R-1, exit: 0, stdout: { contains: "ok   R-1 right" } }
+      - { run: gaps --rule R-2, exit: 1, stdout: { contains: "GAP  R-2 never fails" } }
+      - { run: gaps --rule R-3, exit: 1 }
+      - { run: gaps --rule R-4, exit: 3 }
+      - { run: gaps --rule R-5, exit: 3 }
+      - { run: gaps --rule R-6 --rule R-7, exit: 0 }
+      - run: coverage --json
+        exit: 0
+        json:
+          total: { scope: all, active: 7, executable: 6, proven: 1, unjudged: 2, manual: 1 }
+          byScope: [{ scope: app, active: 7, executable: 6, proven: 1, unjudged: 2, manual: 1 }]
+  - name: a violation counts as a catch only with the text the rule expects
+    files:
+      other/x: ""
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'echo no audit call in {target}; exit 1' }\nfixtures: { violating: [bad, other] }\nexpect: { bad: no audit call }\n---\n"
+    steps:
+      - run: gaps --json
+        exit: 0
+        json: { items: [{ verdict: caught, cases: [{ source: bad, signal: no audit call, ok: true }, { source: other, signal: { $absent: true }, ok: true }] }] }
+      - edit: { rules/r.md: { "bad: no audit call": "bad: fee is wrong" } }
+      - run: gaps --json
+        exit: 1
+        json: { items: [{ verdict: gap, cases: [{ outcome: violation, ok: false }, { outcome: violation, ok: true }] }] }
+      - { run: gaps, exit: 1, stdout: { contains: 'bad: violation  <- without the expected text: "fee is wrong"' } }
+  - name: the expected text is found in stderr, and where a long output is cut
+    files:
+      long.sh: |
+        seq 1 30000 >&2; echo NEEDLE >&2; seq 1 30000 >&2; exit 1
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'sh long.sh {target}' }\nfixtures: { violating: bad }\nexpect: { bad: NEEDLE }\n---\n"
+    steps:
+      - { run: gaps --json, exit: 0, json: { items: [{ verdict: caught, cases: [{ detail: { $lacks: NEEDLE } }] }] } }
+  - name: a mutant is judged in a scratch clone, after a clean clone passes, and the repo is not touched
+    files: &mutants
+      app/a.txt: |
+        ok
+      mutants/bad.patch: |
+        --- a/a.txt
+        +++ b/a.txt
+        @@ -1 +1 @@
+        -ok
+        +BAD
+      mutants/harmless.patch: |
+        --- /dev/null
+        +++ b/b.txt
+        @@ -0,0 +1 @@
+        +unrelated
+      rules/r.md: |
+        ---
+        id: R-1
+        title: r
+        owner: t
+        status: active
+        scope: [app]
+        verifier: { kind: command, cwd: target, run: 'if grep -q BAD a.txt; then exit 1; fi' }
+        mutants: [mutants/bad.patch]
+        ---
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - run: gaps --json
+        exit: 0
+        json:
+          items:
+            - verdict: caught
+              cases:
+                - { kind: baseline, source: app, repo: app, expect: pass, outcome: pass, ok: true }
+                - { kind: mutant, source: mutants/bad.patch, repo: app, expect: violation, outcome: violation, ok: true }
+      - { git: status --porcelain, in: app, stdout: "" }
+      - edit: { rules/r.md: { mutants/bad.patch: mutants/harmless.patch } }
+      - { run: gaps --json, exit: 1, json: { items: [{ verdict: gap }] } }
+  - name: --mutant judges only the given patch, and needs exactly one --rule
+    files:
+      <<: *mutants
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'if grep -q BAD a.txt; then exit 1; fi' }\nfixtures: { violating: good }\nmutants: [mutants/harmless.patch]\n---\n"
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: gaps --rule R-1 --mutant mutants/bad.patch --json, exit: 0, json: { items: [{ verdict: caught, cases: [{ kind: baseline }, { kind: mutant }] }] } }
+      - { run: gaps --rule R-1 --mutant mutants/harmless.patch --json, exit: 1, json: { items: [{ verdict: gap }] } }
+      - { run: gaps --mutant mutants/bad.patch, exit: 2 }
+      - { run: gaps --rule R-1 --mutant gone.patch, exit: 2 }
+  - name: clone_setup runs in the clone, and what it made survives between mutants
+    files:
+      <<: *mutants
+      tether.config.yaml: |
+        repos:
+          app: { path: ./app, clone_setup: 'mkdir node_modules && touch node_modules/marker' }
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'test -f node_modules/marker || exit 2; if grep -q BAD a.txt; then exit 1; fi' }\nmutants: [mutants/bad.patch, mutants/bad.patch]\n---\n"
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: gaps --json, exit: 0, json: { items: [{ verdict: caught, cases: [{ ok: true }, { ok: true }, { ok: true }] }] } }
+  - name: a clean clone that fails stops its mutants from being judged
+    files:
+      <<: *mutants
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'exit 1' }\nmutants: [mutants/bad.patch]\n---\n"
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: gaps --json, exit: 3, json: { items: [{ verdict: error, cases: [{ kind: baseline }] }] } }
+  - name: a patch that does not apply is an error, not a gap
+    files:
+      <<: *mutants
+      app/a.txt: |
+        changed since
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: gaps --json, exit: 3, json: { items: [{ verdict: error, cases: [{ kind: baseline, ok: true }, { kind: mutant, outcome: error, ok: false }] }] } }

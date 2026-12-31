@@ -1,0 +1,197 @@
+about: "{target}, {root} and {repo:name} are one literal word in a command, whatever the path holds and however the rule quotes them."
+files:
+  tether.config.yaml: |
+    repos:
+      app: ./app
+      other: './a b; echo INJECTED $(echo SUB) ''q'' "d"'
+  app/x: ""
+  "a b; echo INJECTED $(echo SUB) 'q' \"d\"/f": content
+cases:
+  - name: a repo path in every kind of quoting
+    files:
+      rules/01.md: |
+        ---
+        id: R-1
+        title: bare
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            cat {repo:other}/f; exit 1
+        ---
+      rules/02.md: |
+        ---
+        id: R-2
+        title: in double quotes
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            cat "{repo:other}/f"; exit 1
+        ---
+      rules/03.md: |
+        ---
+        id: R-3
+        title: in single quotes
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            cat '{repo:other}/f'; exit 1
+        ---
+      rules/04.md: |
+        ---
+        id: R-4
+        title: in a substitution in double quotes
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            printf %s "$(cat {repo:other}/f)"; exit 1
+        ---
+      rules/05.md: |
+        ---
+        id: R-5
+        title: in double quotes in a substitution in double quotes
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            printf %s "$(cat "{repo:other}/f")"; exit 1
+        ---
+      rules/06.md: |
+        ---
+        id: R-6
+        title: through env
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            cat "$OTHER/f"; exit 1
+          env: { OTHER: "{repo:other}" }
+        ---
+      rules/07.md: |
+        ---
+        id: R-7
+        title: in backticks in double quotes
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            cd {repo:other} && printf %s "`cat f`"; exit 1
+        ---
+      rules/08.md: |
+        ---
+        id: R-8
+        title: after a comment with a quote in it
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            : # don't
+            cat {repo:other}/f; exit 1
+        ---
+      rules/09.md: |
+        ---
+        id: R-9
+        title: after an escaped quote
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            : \"; cat {repo:other}/f; exit 1
+        ---
+      rules/10.md: |
+        ---
+        id: R-10
+        title: after an apostrophe in double quotes
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            : "it's"; cat {repo:other}/f; exit 1
+        ---
+      rules/11.md: |
+        ---
+        id: R-11
+        title: in double quotes, after an apostrophe and a substitution
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            : "it's $(echo x) {repo:other}"; cat "{repo:other}/f"; exit 1
+        ---
+      rules/12.md: |
+        ---
+        id: R-12
+        title: in a subshell
+        owner: t
+        status: active
+        scope: [app]
+        verifier:
+          kind: command
+          cwd: target
+          run: |
+            (cd {repo:other}) && cat {repo:other}/f; exit 1
+        ---
+    steps:
+      - run: check --json
+        exit: 1
+        json:
+          items:
+            - { rule: R-1, outcome: violation, detail: content }
+            - { rule: R-2, outcome: violation, detail: content }
+            - { rule: R-3, outcome: violation, detail: content }
+            - { rule: R-4, outcome: violation, detail: content }
+            - { rule: R-5, outcome: violation, detail: content }
+            - { rule: R-6, outcome: violation, detail: content }
+            - { rule: R-7, outcome: violation, detail: content }
+            - { rule: R-8, outcome: violation, detail: content }
+            - { rule: R-9, outcome: violation, detail: content }
+            - { rule: R-10, outcome: violation, detail: content }
+            - { rule: R-11, outcome: violation, detail: content }
+            - { rule: R-12, outcome: violation, detail: content }
+  - name: "{target} is one word per path, and env values are plain paths"
+    files:
+      lib/f: ""
+      "sp ace/one/f": "1"
+      "sp ace/two/f": "2"
+      rules/1.md: "---\nid: R-1\ntitle: a\nowner: t\nstatus: active\nscope: [other]\nverifier: { kind: command, run: 'cat {target}; exit 1', paths: [one/f, two/f] }\n---\n"
+      rules/2.md: "---\nid: R-2\ntitle: b\nowner: t\nstatus: active\nscope: [other]\nverifier: { kind: command, cwd: target, run: 'test -f \"$LIB/f\" && test -d \"$APP\"', env: { LIB: '{root}/lib', APP: '{target}' } }\n---\n"
+    steps:
+      - { run: check --json --repo-path other=sp-ace, exit: 3 }
+      - write: { tether.config.yaml: "repos: { other: './sp ace' }\n" }
+      - { run: check --json, exit: 1, json: { items: [{ outcome: violation, detail: "12" }, { outcome: pass }] } }

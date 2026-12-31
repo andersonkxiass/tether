@@ -1,0 +1,155 @@
+about: assumptions judges what accepted decisions rest on, and keeps private values out of the output.
+files:
+  tether.config.yaml: |
+    decisions: decisions/*.md
+    repos: {}
+  decisions/d.md: |
+    ---
+    id: DEC-1
+    title: secret-title
+    owner: ana
+    status: accepted
+    assumptions:
+      - id: rate
+        claim: secret-claim
+        measure: cat {target}
+        data: data.json
+        needs: { n: { min: 200 } }
+        holds: { pct: { min: 20 } }
+        review_by: ${today+50}
+        fixtures: { broken: broken.json, holding: holding.json }
+    ---
+    Why.
+  data.json: '{"n":500,"pct":25}'
+  broken.json: '{"n":500,"pct":19}'
+  holding.json: '{"n":500,"pct":20}'
+cases:
+  - name: holds at the threshold, broken under it, and too little data is neither
+    steps:
+      - write: { data.json: '{"n":200,"pct":20}' }
+      - { run: assumptions --json, exit: 0, json: { issues: [], items: [{ id: DEC-1/rate, owner: ana, file: decisions/d.md, outcome: holds, numbers: [], proven: true, days: 50 }] } }
+      - write: { data.json: '{"n":200,"pct":19.99}' }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: broken, numbers: [pct], proven: true }] } }
+      - write: { data.json: '{"n":199,"pct":5}' }
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: not-enough-data }] } }
+      - write: { data.json: '{"n":199,"pct":90}' }
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: not-enough-data }] } }
+  - name: max is a bound too
+    steps:
+      - edit: { decisions/d.md: { "pct: { min: 20 }": "pct: { min: 20, max: 30 }" } }
+      - write: { data.json: '{"n":200,"pct":30}' }
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: holds }] } }
+      - write: { data.json: '{"n":200,"pct":31}' }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: broken }] } }
+  - name: a number the measure does not print is an error, not 0
+    files: { broken.json: '{"n":500,"pct":51}' }
+    steps:
+      - edit: { decisions/d.md: { "pct: { min: 20 }": "pct: { max: 50 }" } }
+      - write: { data.json: '{"n":500}' }
+      - { run: assumptions --json, exit: 3, json: { items: [{ outcome: error, numbers: [pct] }] } }
+      - write: { data.json: '{"pct":50}' }
+      - { run: assumptions --json, exit: 3, json: { items: [{ outcome: error, numbers: [n] }] } }
+  - name: before judge_from nothing is measured, and missing data is fine
+    steps:
+      - edit: { decisions/d.md: { "review_by:": "judge_from: ${today+1}\n    review_by:" } }
+      - write: { data.json: null }
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: early }] } }
+      - edit: { decisions/d.md: { "judge_from: ${today+1}": "judge_from: ${today}" } }
+      - { run: assumptions --json, exit: 3, json: { items: [{ outcome: unavailable }] } }
+  - name: a measure that gets a fixture wrong gives no verdict on real data
+    steps:
+      - write: { broken.json: '{"n":500,"pct":20}' }
+      - run: assumptions --json
+        exit: 1
+        json: { items: [{ outcome: unproven, proven: false, detail: { $contains: "broken.json: expected broken, got holds" } }] }
+      # Too little data in a broken fixture shows nothing about the threshold.
+      - write: { broken.json: '{"n":1,"pct":1}' }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: unproven }] } }
+      - write: { broken.json: not json }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: unproven }] } }
+      - write: { broken.json: '{"n":500,"pct":19}', holding.json: '{"n":500,"pct":1}', data.json: '{"n":500,"pct":1}' }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: unproven }] } }
+  - name: without a broken fixture it is judged, but not proven
+    steps:
+      - edit: { decisions/d.md: { "broken: broken.json, ": "" } }
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: holds, proven: false }] } }
+      - { run: lint --json, exit: 0, json: { issues: [{ severity: warning, message: { $contains: no broken fixture } }] } }
+      - { run: lint --strict --json, exit: 1, json: { issues: [{ severity: error, message: { $contains: no broken fixture } }] } }
+  - name: overdue from the day after review_by, unless it is broken
+    steps:
+      - edit: { decisions/d.md: { "${today+50}": "${today}" } }
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: holds, days: 0 }] } }
+      - edit: { decisions/d.md: { "${today}": "${today-1}" } }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: overdue, days: -1 }] } }
+      - write: { data.json: '{"n":500,"pct":1}' }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: broken }] } }
+      - write: { data.json: '{"n":1,"pct":1}' }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: overdue, detail: { $contains: not-enough-data } }] } }
+      - write: { data.json: null }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: overdue, detail: { $contains: unavailable } }] } }
+  - name: one for a person is manual until its review date, then overdue
+    files:
+      decisions/d.md: "---\nid: DEC-1\ntitle: t\nowner: ana\nstatus: accepted\nassumptions: [{ id: ask, claim: c, how: ask support, review_by: ${today} }]\n---\n"
+    steps:
+      - { run: assumptions --json, exit: 0, json: { items: [{ outcome: manual, proven: null }] } }
+      - edit: { decisions/d.md: { "${today}": "${today-1}" } }
+      - { run: assumptions --json, exit: 1, json: { items: [{ outcome: overdue }] } }
+  - name: available_if is about the real data only, requires is about both
+    steps:
+      - edit: { decisions/d.md: { "data: data.json": "data: data.json\n    available_if: 'echo secret-row; exit 1'" } }
+      - run: assumptions --json
+        exit: 3
+        stdout: { lacks: secret-row }
+        json: { items: [{ outcome: unavailable, fixtures: [{ ok: true }, { ok: true }] }] }
+      - edit: { decisions/d.md: { "available_if: 'echo secret-row; exit 1'": "requires: [no-such-tool-xyz]" } }
+      - { run: assumptions --json, exit: 3, json: { items: [{ outcome: unavailable }] } }
+  - name: only accepted decisions are judged
+    steps:
+      - edit: { decisions/d.md: { "status: accepted": "status: draft" } }
+      - { run: assumptions --json, exit: 0, json: { items: [] } }
+      - edit: { decisions/d.md: { "status: draft": "status: superseded" } }
+      - { run: assumptions --json, exit: 0, json: { items: [] } }
+  - name: measured values, claims and titles are shown only with --show-values
+    steps:
+      - write: { data.json: '{"n":31337,"pct":1}' }
+      - { run: assumptions, exit: 1, stdout: { contains: DEC-1/rate, lacks: ["31337", secret] } }
+      - { run: assumptions --json, exit: 1, stdout: { contains: DEC-1/rate, lacks: ["31337", secret] } }
+      - { run: assumptions --show-values, exit: 1, stdout: { contains: ["31337", secret-claim] } }
+      - { run: assumptions --show-values --json, exit: 1, json: { items: [{ claim: secret-claim, values: { n: 31337, pct: 1 } }] } }
+      - write: { data.json: '{"n":31337,"pct":90}' }
+      - { run: assumptions, exit: 0, stdout: { contains: DEC-1/rate, lacks: ["31337", secret] } }
+      - write: { data.json: '{"n":0.31337,"pct":1}' }
+      - { run: assumptions --json, exit: 0, stdout: { contains: DEC-1/rate, lacks: ["31337", secret] } }
+      - write: { data.json: '{"n":500,"secret-key":31337}' }
+      - { run: assumptions, exit: 3, stdout: { contains: DEC-1/rate, lacks: ["31337", secret] }, stderr: "" }
+      - { run: assumptions --json, exit: 3, stdout: { contains: DEC-1/rate, lacks: ["31337", secret] }, stderr: "" }
+  - name: what a failing measure prints is withheld
+    files:
+      m.sh: |
+        case "$1" in *data.json) sh fail.sh;; *) cat "$1";; esac
+      fail.sh: |
+        echo postgres://u:hunter2@db; exit 2
+    steps:
+      - edit: { decisions/d.md: { "cat {target}": "sh m.sh {target}" } }
+      - { run: assumptions, exit: 3, stdout: { lacks: hunter2 }, stderr: { lacks: hunter2 } }
+      - { run: assumptions --json, exit: 3, stdout: { lacks: hunter2 }, stderr: { lacks: hunter2 } }
+      - { run: assumptions --show-values, exit: 3, stdout: { contains: hunter2 } }
+      - write: { fail.sh: "echo '{\"hunter2\": -1}'" }
+      - { run: assumptions, exit: 3, stdout: { lacks: hunter2 }, stderr: { lacks: hunter2 } }
+      - { run: assumptions --json, exit: 3, stdout: { lacks: hunter2 }, stderr: { lacks: hunter2 } }
+      - write: { fail.sh: echo hunter2 }
+      - { run: assumptions, exit: 3, stdout: { lacks: hunter2 }, stderr: { lacks: hunter2 } }
+      - { run: assumptions --json, exit: 3, stdout: { lacks: hunter2 }, stderr: { lacks: hunter2 } }
+  - name: a decision that cannot be read is a finding, and no decisions in the config is a usage error
+    steps:
+      - edit: { decisions/d.md: { "${today+50}": "2027-02-30" } }
+      - { run: assumptions, exit: 1, stdout: { contains: "review_by: must be a real date" } }
+      - write: { tether.config.yaml: "repos: {}\n" }
+      - { run: assumptions, exit: 2 }
+  - name: a broken or overdue assumption changes neither check nor lint
+    steps:
+      - edit: { decisions/d.md: { "${today+50}": "2020-01-01" } }
+      - write: { data.json: '{"n":500,"pct":1}' }
+      - { run: assumptions, exit: 1 }
+      - { run: check, exit: 0 }
+      - { run: lint, exit: 0 }
