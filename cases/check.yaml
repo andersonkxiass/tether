@@ -1,0 +1,105 @@
+about: check runs each active rule's verifier against the repos in its scope.
+files:
+  tether.config.yaml: |
+    repos: { api: ./api, other: ./other }
+  api/marker.txt: |
+    here
+  other/.keep: ""
+cases:
+  - name: "the verifier's exit code decides: 0 passes, 1 is a violation, anything else is an error"
+    files:
+      rules/a.md: "---\nid: R-1\ntitle: a\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'exit 0 # {target}' }\n---\n"
+      rules/b.md: "---\nid: R-2\ntitle: b\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'echo wrong; exit 1 # {target}' }\n---\n"
+      rules/c.md: "---\nid: R-3\ntitle: c\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'echo crash; exit 2 # {target}' }\n---\n"
+      rules/d.md: "---\nid: R-4\ntitle: d\nowner: t\nstatus: draft\nscope: [api]\nverifier: { kind: command, run: 'exit 1 # {target}' }\n---\n"
+    steps:
+      - run: check --json
+        exit: 1
+        json:
+          items:
+            - { rule: R-1, title: a, repo: api, outcome: pass }
+            - { rule: R-2, outcome: violation, detail: wrong }
+            - { rule: R-3, outcome: error, detail: { $contains: crash } }
+      - { run: check --rule R-1, exit: 0, stdout: { contains: "ok   R-1 [api] a" } }
+      - { run: check --rule R-3, exit: 3 }
+  - name: a verifier that takes too long is an error
+    files:
+      tether.config.yaml: "repos: { api: ./api }\ntimeoutSeconds: 1\n"
+      rules/a.md: "---\nid: R-1\ntitle: a\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'exec sleep 20' , cwd: target }\n---\n"
+    steps:
+      - { run: check --json, exit: 3, json: { items: [{ outcome: error, detail: { $contains: timed out } }] } }
+  - name: "cwd: target runs in the repo, without {target}"
+    files:
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: 'test -f marker.txt' }\n---\n"
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: pass }] } }
+  - name: a missing tool or a failed available_if is unavailable, and the command does not run
+    files:
+      rules/a.md: "---\nid: R-1\ntitle: a\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'exit 1 # {target}', requires: [no-such-tool-xyz] }\n---\n"
+      rules/b.md: "---\nid: R-2\ntitle: b\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'touch {root}/ran; exit 1 # {target}', available_if: 'exit 3' }\n---\n"
+    steps:
+      - run: check --json
+        exit: 3
+        json: { items: [{ outcome: unavailable, detail: no-such-tool-xyz is not installed }, { outcome: unavailable }] }
+      - { git: init -q }
+      - { git: "status --porcelain -- ran", stdout: "" }
+  - name: vacuous_if turns a pass that checked nothing into vacuous
+    files:
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: 'echo nothing to check', vacuous_if: 'nothing to check' }\n---\n"
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: vacuous }] } }
+  - name: a long output keeps its first and last lines, and a short one is whole
+    files:
+      rules/a.md: "---\nid: R-1\ntitle: a\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: 'echo FIRST; seq -f \"line %g\" 1 5000; echo LAST; exit 1' }\n---\n"
+      rules/b.md: "---\nid: R-2\ntitle: b\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: 'echo FIRST; seq -f \"line %g\" 1 100; echo LAST; exit 1' }\n---\n"
+    steps:
+      - run: check --json
+        exit: 1
+        json:
+          items:
+            - { detail: { $contains: ["FIRST\nline 1\n", "…(truncated)…", "\nline 5000\nLAST"] } }
+            - { detail: { $contains: ["FIRST\nline 1\n", "\nline 50\n", "\nline 100\nLAST"] } }
+      - { run: check --json --rule R-1, exit: 1, json: { items: [{ detail: { $lacks: "line 2500\n" } }] } }
+      - { run: check --json --rule R-2, exit: 1, json: { items: [{ detail: { $lacks: truncated } }] } }
+  - name: a missing checkout is unavailable and exits 3, with and without --changed
+    files:
+      tether.config.yaml: "repos: { api: ./api, gone: ./gone }\n"
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api, gone]\nverifier: { kind: command, run: 'true' }\n---\n"
+    steps:
+      - run: check --json
+        exit: 3
+        json: { items: [{ outcome: pass }, { repo: gone, outcome: unavailable, detail: { $contains: ["repo path not found: ${root}/gone", "--repo-path gone=<dir>"] } }] }
+      - { run: check --changed --json, exit: 3, json: { items: [{ outcome: pass }, { outcome: unavailable }] } }
+      - { run: check --repo api, exit: 0 }
+      - { run: check --repo-path gone=api, exit: 0 }
+  - name: a repo the config does not name exits 3
+    files:
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [typo]\nverifier: { kind: command, run: 'true' }\n---\n"
+    steps:
+      - { run: check --json, exit: 3, json: { items: [{ repo: typo, outcome: unavailable }] } }
+  - name: a violation counts for more than a missing checkout
+    files:
+      tether.config.yaml: "repos: { api: ./api, gone: ./gone }\n"
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api, gone]\nverifier: { kind: command, run: 'exit 1' }\n---\n"
+    steps:
+      - { run: check, exit: 1 }
+  - name: a rule that people check needs no checkout
+    files:
+      tether.config.yaml: "repos: { gone: ./gone }\n"
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [gone]\nverifier: { kind: manual, how: ask }\n---\n"
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: manual, detail: ask }] } }
+  - name: provenance says which commits were looked at, and Context-Ref only for a clean context
+    files:
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'true {target}' }\n---\n"
+    steps:
+      - { run: check --json, exit: 0, json: { provenance: { context: { commit: null, dirty: false } } } }
+      - { git: init -q }
+      - { commit: init, as: head }
+      - run: check --json
+        exit: 0
+        json: { provenance: { context: { commit: "${head}", dirty: false }, repos: { $only: { api: { commit: "${head}", dirty: false } } } } }
+      - { run: check, exit: 0, stdout: { contains: "Context-Ref: root@${head:12}" } }
+      - write: { new.txt: x }
+      - { run: check --json, exit: 0, json: { provenance: { context: { commit: "${head}", dirty: true } } } }
+      - { run: check, exit: 0, stdout: { lacks: "Context-Ref: root@" } }

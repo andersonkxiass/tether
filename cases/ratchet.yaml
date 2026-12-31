@@ -1,0 +1,83 @@
+about: A ratchet compares numbers per key with a baseline that only goes down.
+files:
+  tether.config.yaml: |
+    repos: { api: ./api }
+  api/counts.json: '{ "a.ts": 1 }'
+  base.json: '{ "a.ts": 2 }'
+  rules/r.md: |
+    ---
+    id: R-1
+    title: r
+    owner: t
+    status: active
+    scope: [api]
+    verifier: { kind: ratchet, cwd: target, measure: 'cat counts.json', baseline: base.json }
+    ---
+cases:
+  - name: check passes at or under the baseline and fails above it, where a missing key counts as 0
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: pass }] } }
+      - write: { api/counts.json: '{ "a.ts": 2 }' }
+      - { run: check --json, exit: 0, json: { items: [{ outcome: pass }] } }
+      - write: { api/counts.json: '{ "a.ts": 3, "new.ts": 1 }' }
+      - run: check --json
+        exit: 1
+        json: { items: [{ outcome: violation, detail: { $contains: ["a.ts: 3 (baseline 2)", "new.ts: 1 (baseline 0)"] } }] }
+  - name: a pass below the baseline says which numbers dropped, and one at the baseline says nothing
+    files:
+      api/counts.json: '{ "a": 1 }'
+      base.json: '{ "a": 2, "b": 1, "c": 1, "d": 1, "e": 1 }'
+    steps:
+      - run: check
+        exit: 0
+        stdout: { contains: "below the baseline: a 2 -> 1, b 1 -> 0, c 1 -> 0 and 2 more. `tether ratchet` shows whether it can go down" }
+      - { run: check --json, exit: 0, json: { items: [{ hint: { $contains: "below the baseline: a 2 -> 1" } }] } }
+      - write: { api/counts.json: '{ "a": 2, "b": 1, "c": 1, "d": 1, "e": 1 }' }
+      - { run: check, exit: 0, stdout: { lacks: baseline } }
+      - { run: check --json, exit: 0, json: { items: [{ hint: { $absent: true } }] } }
+  - name: a measure that does not print an object of non-negative numbers is an error
+    steps:
+      - write: { api/counts.json: '{ "a.ts": -1 }' }
+      - { run: check --json, exit: 3, json: { items: [{ outcome: error }] } }
+      - write: { api/counts.json: "nope" }
+      - { run: check --json, exit: 3, json: { items: [{ outcome: error }] } }
+      - write: { api/counts.json: "[1]" }
+      - { run: check --json, exit: 3, json: { items: [{ outcome: error }] } }
+  - name: a measure may print more than a report shows, and stderr is not part of it
+    files:
+      api/m.sh: |
+        echo noise >&2
+        printf '{'; seq -f '"file-%g.ts": 0,' 1 5000; printf '"a.ts": 3}'
+    steps:
+      - edit: { rules/r.md: { cat counts.json: sh m.sh } }
+      - { run: check --json, exit: 1, json: { items: [{ outcome: violation, detail: { $contains: "a.ts: 3 (baseline 2)" } }] } }
+  - name: ratchet lowers the baseline only with --write, and drops keys that reach 0
+    files: { base.json: '{ "a.ts": 3, "gone.ts": 2 }' }
+    steps:
+      - run: ratchet --json
+        exit: 1
+        json: { items: [{ rule: R-1, status: tightenable, changes: [{ key: a.ts, from: 3, to: 1 }, { key: gone.ts, from: 2, to: 0 }] }] }
+      - { read: base.json, json: { $only: { a.ts: 3, gone.ts: 2 } } }
+      - { run: ratchet --write --json, exit: 0, json: { items: [{ status: tightened }] } }
+      - { read: base.json, json: { $only: { a.ts: 1 } } }
+      - { run: ratchet --json, exit: 0, json: { items: [{ status: unchanged }] } }
+  - name: nothing is lowered while a key is above its baseline
+    files:
+      api/counts.json: '{ "a.ts": 5, "b.ts": 0 }'
+      base.json: '{ "a.ts": 3, "b.ts": 2 }'
+    steps:
+      - { run: ratchet --write --json, exit: 1, json: { items: [{ status: blocked }] } }
+      - { read: base.json, json: { $only: { a.ts: 3, b.ts: 2 } } }
+  - name: every repo in scope is measured, the highest count wins, and a missing repo stops it
+    files:
+      tether.config.yaml: "repos: { api: ./api, web: ./web }\n"
+      # The highest is not the last one measured.
+      api/counts.json: '{ "a.ts": 4 }'
+      web/counts.json: '{ "a.ts": 1 }'
+      base.json: '{ "a.ts": 9 }'
+    steps:
+      - edit: { rules/r.md: { "scope: [api]": "scope: [api, web]" } }
+      - { run: ratchet --write --repo-path web=gone --json, exit: 3, json: { items: [{ status: skipped }] } }
+      - { read: base.json, json: { $only: { a.ts: 9 } } }
+      - { run: ratchet --write --json, exit: 0, json: { items: [{ status: tightened, changes: [{ from: 9, to: 4 }] }] } }
+      - { read: base.json, json: { $only: { a.ts: 4 } } }

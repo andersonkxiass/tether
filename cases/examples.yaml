@@ -1,0 +1,75 @@
+about: The example contexts in examples/ do what the README says.
+cases:
+  - name: "context-payments: check"
+    needs: [node]
+    steps:
+      - copy: { examples: . }
+      - run: check --json --rule PAY-001 --rule PAY-003 --rule PAY-004 --rule PAY-005
+        in: context-payments
+        exit: 1
+        json:
+          items:
+            - { rule: PAY-001, outcome: violation }
+            - { rule: PAY-003, outcome: pass }
+            - { rule: PAY-004, outcome: manual }
+            - { rule: PAY-005, outcome: pass }
+  - name: "context-payments: gaps and the index"
+    needs: [node]
+    steps:
+      - copy: { examples: . }
+      - run: gaps --json --rule PAY-001 --rule PAY-003 --rule PAY-004 --rule PAY-005
+        in: context-payments
+        exit: 0
+        json: { items: [{ verdict: caught }, { verdict: caught }, { verdict: manual }, { verdict: untested }] }
+      - run: index
+        in: context-payments
+        exit: 0
+        stdout: { contains: ["- PAY-001 ", "- PAY-002 ", "- PAY-003 ", "- PAY-004 ", "- PAY-005 "] }
+  - name: "context-payments: the semgrep rule, and coverage"
+    needs: [node, semgrep]
+    steps:
+      - copy: { examples: . }
+      - { run: check --json --rule PAY-002, in: context-payments, exit: 0, json: { items: [{ outcome: pass }] } }
+      - { run: gaps --json, in: context-payments, exit: 0, json: { items: { $some: [{ rule: PAY-002, verdict: caught }] } } }
+      - { run: coverage --json, in: context-payments, exit: 0, json: { total: { active: 5, executable: 4, proven: 3, unjudged: 0, manual: 1 } } }
+  - name: "context-self: lints clean, passes its own rules, and every verifier is proven"
+    needs: [node]
+    steps:
+      - copy: { examples: . }
+      - { run: lint --strict --json, in: context-self, exit: 0, json: { rules: 3 } }
+      - { run: check --json, in: context-self, exit: 0, json: { items: [{ outcome: pass }, { outcome: pass }, { outcome: pass }] } }
+      - { run: gaps --strict --json, in: context-self, exit: 0, json: { items: [{ verdict: caught }, { verdict: caught }, { verdict: caught }] } }
+  - name: "monorepo: a mutant in a package reaches the package that imports it, unless all of node_modules is linked"
+    needs: [node]
+    files:
+      app/.gitignore: |
+        node_modules
+      app/package.json: '{ "private": true, "workspaces": ["packages/*"] }'
+      app/packages/fees/package.json: '{ "name": "@acme/fees", "type": "module", "exports": "./index.js" }'
+      app/packages/fees/index.js: |
+        export const fee = 1;
+      app/packages/api/package.json: '{ "name": "@acme/api", "type": "module" }'
+      app/packages/api/check.js: |
+        import { fee } from "@acme/fees";
+        import { expected } from "installed";
+        process.exit(fee === expected ? 0 : 1);
+      app/node_modules/installed/package.json: '{ "name": "installed", "type": "module", "exports": "./index.js" }'
+      app/node_modules/installed/index.js: |
+        export const expected = 1;
+      ctx/tether.config.yaml: |
+        repos:
+          app: { path: ../app, clone_setup: 'node ${project}/examples/monorepo/clone-setup.mjs {source}' }
+      ctx/fee.patch: |
+        --- a/packages/fees/index.js
+        +++ b/packages/fees/index.js
+        @@ -1 +1 @@
+        -export const fee = 1;
+        +export const fee = 2;
+      ctx/rules/r.md: "---\nid: R-1\ntitle: fee\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: node packages/api/check.js }\nmutants: [fee.patch]\n---\n"
+    steps:
+      - link: { app/node_modules/@acme/fees: ../../packages/fees }
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: gaps --json, in: ctx, exit: 0, json: { items: [{ verdict: caught }] } }
+      - edit: { ctx/tether.config.yaml: { "node ${project}/examples/monorepo/clone-setup.mjs {source}": "ln -s {source}/node_modules node_modules" } }
+      - { run: gaps --json, in: ctx, exit: 1, json: { items: [{ verdict: gap }] } }

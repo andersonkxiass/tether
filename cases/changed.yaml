@@ -1,0 +1,71 @@
+about: check --changed runs only the rules whose watched files changed.
+files:
+  ctx/tether.config.yaml: |
+    repos: { app: ../app }
+  app/docs/a.md: a
+  app/src/x.ts: x
+cases:
+  - name: untracked files count, watch wins over paths, and a rule with neither always runs
+    files:
+      ctx/rules/1.md: "---\nid: R-1\ntitle: docs\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: docs/**\n---\n"
+      ctx/rules/2.md: "---\nid: R-2\ntitle: src\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: src/**\n---\n"
+      ctx/rules/3.md: "---\nid: R-3\ntitle: paths\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'true {target}', paths: src }\n---\n"
+      ctx/rules/4.md: "---\nid: R-4\ntitle: all\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\n---\n"
+      ctx/rules/5.md: "---\nid: R-5\ntitle: both\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: 'true {target}', paths: src }\nwatch: docs/**\n---\n"
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }] } }
+      - write: { app/docs/new.md: untracked }
+      - run: check --changed --json
+        in: ctx
+        exit: 0
+        json: { items: [{ outcome: pass }, { outcome: skipped }, { outcome: skipped }, { outcome: pass }, { outcome: pass }] }
+  - name: --base looks at everything since that ref
+    files:
+      ctx/rules/1.md: "---\nid: R-1\ntitle: src\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: src/**\n---\n"
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { git: checkout -qb work, in: app }
+      - { commit: change, in: app, files: { src/x.ts: y } }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }] } }
+      - { run: check --base main --json, in: ctx, exit: 0, json: { items: [{ outcome: pass }] } }
+      - { run: check --base nope --json, in: ctx, exit: 3, json: { items: [{ outcome: error }] } }
+  - name: "globs: ** crosses folders, * and ? do not"
+    files:
+      ctx/rules/1.md: "---\nid: R-1\ntitle: a\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: docs/**\n---\n"
+      ctx/rules/2.md: "---\nid: R-2\ntitle: b\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: '**/package.json'\n---\n"
+      ctx/rules/3.md: "---\nid: R-3\ntitle: c\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: apps/*/src/**\n---\n"
+      ctx/rules/4.md: "---\nid: R-4\ntitle: d\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: docs/*.md\n---\n"
+      ctx/rules/5.md: "---\nid: R-5\ntitle: e\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: 'v?.(x)'\n---\n"
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - write: { app/docs/plans/a.md: x }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: pass }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }] } }
+      - write: { app/docs/plans: null, app/package.json: x }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }, { outcome: pass }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }] } }
+      - write: { app/package.json: null, app/apps/web/package.json: x }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }, { outcome: pass }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }] } }
+      - write: { app/apps: null, app/apps/web/src/x/y.ts: x, app/v1.(x): x }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }, { outcome: skipped }, { outcome: pass }, { outcome: skipped }, { outcome: pass }] } }
+      - write: { app/apps: null, app/v1.(x): null, app/apps/web/lib/y.ts: x, app/v12.(x): x }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }, { outcome: skipped }] } }
+  - name: a repo that is a folder of a larger git repo, with names outside ASCII
+    files:
+      ctx/rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, run: '! grep -rq BAD {target}', paths: src }\n---\n"
+      app/src/ação.txt: ok
+      app/other.txt: ok
+    steps:
+      - { git: init -q }
+      - { commit: init }
+      - write: { app/other.txt: x }
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: skipped }] } }
+      - write: { app/src/ação.txt: BAD }
+      - { run: check --changed --json, in: ctx, exit: 1, json: { items: [{ outcome: violation }] } }
+  - name: a plain folder has no history, so every rule runs
+    files:
+      ctx/rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: command, cwd: target, run: 'true' }\nwatch: '*.md'\n---\n"
+    steps:
+      - { run: check --changed --json, in: ctx, exit: 0, json: { items: [{ outcome: pass }] } }

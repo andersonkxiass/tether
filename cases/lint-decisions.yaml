@@ -1,0 +1,103 @@
+about: lint reads the decisions the config names.
+files:
+  tether.config.yaml: |
+    decisions: decisions/*.md
+    repos: {}
+  decisions/d.md: |
+    ---
+    id: DEC-1
+    title: secret-title
+    owner: ana
+    status: accepted
+    assumptions:
+      - id: rate
+        claim: secret-claim
+        measure: cat {target}
+        data: data.json
+        needs: { n: { min: 200 } }
+        holds: { pct: { min: 20 } }
+        review_by: ${today+50}
+        fixtures: { broken: broken.json, holding: holding.json }
+    ---
+    Why.
+  data.json: '{"n":500,"pct":25}'
+  broken.json: '{"n":500,"pct":19}'
+  holding.json: '{"n":500,"pct":20}'
+cases:
+  - name: a good decision has no issues
+    steps:
+      - { run: lint --strict --json, exit: 0, json: { decisions: 1, issues: [] } }
+  - name: "neither measure nor how"
+    steps:
+      - edit: { decisions/d.md: { "    measure: cat {target}\n": "" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "either measure or" } }] } } }
+  - name: "both measure and how"
+    steps:
+      - edit: { decisions/d.md: { "measure: cat {target}": "measure: cat {target}\n    how: ask" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "either measure or" } }] } } }
+  - name: "how with a threshold"
+    steps:
+      - edit: { decisions/d.md: { "measure: cat {target}": "how: ask" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "holds: only works with measure" } }] } } }
+  - name: "no {target}"
+    steps:
+      - edit: { decisions/d.md: { "cat {target}": "cat data.json" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "must use {target}" } }] } } }
+  - name: "no data"
+    steps:
+      - edit: { decisions/d.md: { "    data: data.json\n": "" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "data: required" } }] } } }
+  - name: "no threshold"
+    steps:
+      - edit: { decisions/d.md: { "    holds: { pct: { min: 20 } }\n": "" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "holds: required" } }] } } }
+  - name: "an empty threshold"
+    steps:
+      - edit: { decisions/d.md: { "{ pct: { min: 20 } }": "{ pct: {} }" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "needs min, max or both" } }] } } }
+  - name: "min above max"
+    steps:
+      - edit: { decisions/d.md: { "{ pct: { min: 20 } }": "{ pct: { min: 5, max: 4 } }" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "min is above max" } }] } } }
+  - name: "no review date"
+    steps:
+      - edit: { decisions/d.md: { "    review_by: ${today+50}\n": "" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "review_by" } }] } } }
+  - name: "judge_from after review_by"
+    steps:
+      - edit: { decisions/d.md: { "    review_by:": "    judge_from: ${today+51}\n    review_by:" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "is after review_by" } }] } } }
+  - name: "a field tether does not know"
+    steps:
+      - edit: { decisions/d.md: { "holds: { pct: { min: 20 } }": "holds: { pct: { min: 20 } }\n    hold: { pct: { min: 1 } }" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "hold" } }] } } }
+  - name: "an unknown repo"
+    steps:
+      - edit: { decisions/d.md: { "cat {target}": "cat {target} {repo:nope}/x" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "not in tether.config.yaml" } }] } } }
+  - name: "a missing fixture"
+    steps:
+      - edit: { decisions/d.md: { "broken: broken.json, holding: holding.json": "broken: gone.json" } }
+      - { run: lint --json, exit: 1, json: { issues: { $some: [{ severity: error, file: decisions/d.md, message: { $contains: "fixture not found: gone.json" } }] } } }
+  - name: decisions are counted only when the config names them
+    files: { decisions/d.md: "---\nstatus: proposed\n---\nAn existing record.\n" }
+    steps:
+      - write: { tether.config.yaml: "repos: {}\n" }
+      - { run: lint --json, exit: 0, json: { decisions: { $absent: true }, issues: [] } }
+  - name: duplicate ids, replaced_by and records without assumptions
+    files:
+      decisions/d.md: "---\nid: DEC-2\ntitle: t\nowner: o\nstatus: superseded\nreplaced_by: DEC-1\nassumptions: []\n---\n"
+      decisions/a.md: "---\nid: DEC-1\ntitle: t\nowner: o\nstatus: superseded\nreplaced_by: DEC-9\nassumptions: []\n---\n"
+      decisions/b.md: "---\nid: DEC-1\ntitle: t\nowner: o\nstatus: accepted\nassumptions: []\n---\n"
+      decisions/c.md: "---\nstatus: proposed\ndeciders: us\n---\nAn existing record.\n"
+      decisions/e.md: Prose.
+    steps:
+      - run: lint --json
+        exit: 1
+        json:
+          issues:
+            $unordered:
+              - { severity: error, message: "DEC-1: duplicate id, also defined in decisions/a.md" }
+              - { severity: error, message: "DEC-1: replaced_by names DEC-9, which is not another decision" }
+              - { severity: warning, message: "DEC-1: accepted with no assumptions, so nothing about it is checked" }
+              - { severity: warning, message: "no assumptions in its frontmatter, so nothing about it is checked" }

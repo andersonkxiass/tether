@@ -1,0 +1,76 @@
+about: lint reads the rule files and runs nothing.
+files:
+  tether.config.yaml: |
+    repos: { api: ./api }
+cases:
+  - name: schema errors, duplicates, unknown scopes, missing files and overdue reviews
+    files:
+      rules/a.md: "---\nid: A-1\ntitle: a\nowner: t\nstatus: active\nscope: [api]\nreview_by: ${today-1}\nverifier: { kind: manual }\n---\n"
+      rules/b.md: "---\nid: A-1\ntitle: dup\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+      rules/c.md: "---\nid: A-2\ntitle: c\nowner: t\nstatus: active\nscope: [nowhere]\nverifier: { kind: manual }\n---\n"
+      rules/d.md: "---\nid: A-3\ntitle: d\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'true' }\nfixtures: { violating: missing/dir }\n---\n"
+      rules/e.md: "---\nid: bad\ntitle: e\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: manual }\n---\n"
+    steps:
+      - run: lint --json
+        exit: 1
+        json:
+          rules: 4
+          issues:
+            $unordered:
+              - { severity: error, file: rules/a.md, message: "A-1: review overdue since ${today-1}" }
+              - { severity: error, file: rules/b.md, message: { $contains: "A-1: duplicate id" } }
+              - { severity: error, file: rules/c.md, message: { $contains: 'A-2: scope names repo "nowhere"' } }
+              - { severity: error, file: rules/d.md, message: { $contains: "A-3: command verifier must use {target}" } }
+              - { severity: error, file: rules/d.md, message: "A-3: fixture not found: missing/dir" }
+              - { severity: error, file: rules/e.md, message: { $contains: "id: must look like ABC-123" } }
+      - { run: lint, exit: 1, stdout: { contains: ["rules/b.md: A-1: duplicate id", "6 error(s), 0 warning(s)"] } }
+  - name: a review due today is not overdue, and one due soon is a warning
+    files:
+      tether.config.yaml: "repos: { api: ./api }\nreview: { warnDays: 5 }\n"
+      rules/a.md: "---\nid: A-1\ntitle: a\nowner: t\nstatus: active\nscope: [api]\nreview_by: ${today}\nverifier: { kind: manual }\n---\n"
+      rules/b.md: "---\nid: A-2\ntitle: b\nowner: t\nstatus: active\nscope: [api]\nreview_by: ${today+5}\nverifier: { kind: manual }\n---\n"
+      rules/c.md: "---\nid: A-3\ntitle: c\nowner: t\nstatus: active\nscope: [api]\nreview_by: ${today+7}\nverifier: { kind: manual }\n---\n"
+    steps:
+      - run: lint --json
+        exit: 0
+        json:
+          issues:
+            - { severity: warning, file: rules/a.md }
+            - { severity: warning, file: rules/b.md, message: { $contains: "${today+5}" } }
+  - name: a {repo:name} the config does not know
+    files:
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, cwd: target, run: 'ls {repo:ghost}' }\n---\n"
+    steps:
+      - run: lint --json
+        exit: 1
+        json: { issues: { $some: [{ severity: error, message: { $contains: "{repo:ghost}" } }] } }
+  - name: an expect for something that is not a violating case
+    files:
+      bad/x: ""
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'false {target}' }\nfixtures: { violating: bad }\nexpect: { api: x }\n---\n"
+    steps:
+      - run: lint --json
+        exit: 1
+        json: { issues: [{ severity: error, message: "R-1: expect names api, which is not a violating fixture or mutant of this rule" }] }
+  - name: files that a verifier or mutant needs and that are not there
+    files:
+      rules/a.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: semgrep, config: gone.yml }\nmutants: [gone.patch]\n---\n"
+      rules/b.md: "---\nid: R-2\ntitle: r\nowner: t\nstatus: draft\nscope: [api]\nverifier: { kind: ratchet, measure: 'cat {target}', baseline: gone.json }\n---\n"
+    steps:
+      - run: lint --json
+        exit: 1
+        json:
+          issues:
+            $unordered:
+              - { severity: error, message: "R-1: semgrep config not found: gone.yml" }
+              - { severity: error, message: "R-1: mutant not found: gone.patch" }
+              - { severity: error, message: "R-2: baseline not found: gone.json" }
+  - name: a rule that nothing proves fails lint and gaps only with --strict
+    files:
+      api/a.txt: x
+      rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [api]\nverifier: { kind: command, run: 'true {target}' }\n---\n"
+    steps:
+      - { run: lint --json, exit: 0, json: { issues: [{ severity: warning }] } }
+      - { run: lint --strict --json, exit: 1, json: { issues: [{ severity: error }] } }
+      - { run: gaps --json, exit: 0, json: { items: [{ verdict: untested }] } }
+      - { run: gaps --strict, exit: 1 }
