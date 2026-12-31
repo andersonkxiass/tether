@@ -1,6 +1,6 @@
 {
   "name": "@andersonk/tether",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Mutation testing for your engineering rules: breaks each rule on purpose and tells you whether its check noticed.",
   "keywords": [
     "mutation-testing",
