@@ -1,0 +1,73 @@
+about: The semgrep verifier passes only when Semgrep read the code and found nothing.
+files:
+  tether.config.yaml: |
+    repos: { app: ./app }
+  float.yml: |
+    rules:
+      - id: no-float
+        languages: [javascript]
+        severity: ERROR
+        message: money is integer cents
+        pattern: parseFloat(...)
+  rules/r.md: "---\nid: R-1\ntitle: r\nowner: t\nstatus: active\nscope: [app]\nverifier: { kind: semgrep, config: float.yml, paths: src }\n---\n"
+  app/src/ok.js: |
+    export const ok = 1;
+cases:
+  - name: code that Semgrep read and found nothing in passes
+    needs: [semgrep]
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: pass }] } }
+  - name: a violation names the file, the line, the message and the code
+    needs: [semgrep]
+    files:
+      app/src/bad.js: |
+        export const ok = 1;
+        export const a = (x) => parseFloat(x);
+    steps:
+      - run: check --json
+        exit: 1
+        json: { items: [{ outcome: violation, detail: { $contains: ["src/bad.js:2", no-float, money is integer cents, "export const a = (x) => parseFloat(x);"] } }] }
+  - name: a nosemgrep comment in the code does not switch the rule off
+    needs: [semgrep]
+    files:
+      app/src/bad.js: |
+        export const a = (x) => parseFloat(x); // nosemgrep
+    steps:
+      - { run: check --json, exit: 1, json: { items: [{ outcome: violation, detail: { $contains: "src/bad.js:1" } }] } }
+  - name: a file that Semgrep cannot parse is an error, not a pass
+    needs: [semgrep]
+    files:
+      app/src/bad.js: |
+        export const a = (x) => {{{ parseFloat(x;
+        const = ;
+    steps:
+      - { run: check --json, exit: 3, json: { items: [{ outcome: error, detail: { $contains: "src/bad.js" } }] } }
+  - name: a violation is reported even when another file cannot be parsed
+    needs: [semgrep]
+    files:
+      app/src/broken.js: |
+        export const b = (x) => {{{ parseFloat(x;
+        const = ;
+      app/src/bad.js: |
+        export const a = (x) => parseFloat(x);
+    steps:
+      - { run: check --json, exit: 1, json: { items: [{ outcome: violation, detail: { $contains: ["src/bad.js:1", "src/broken.js"] } }] } }
+  - name: a scan with no file to read is vacuous, whether the folder is empty or has other languages
+    needs: [semgrep]
+    files:
+      app/src/ok.js: null
+      app/src/other.py: |
+        print(1)
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: vacuous }] } }
+      - write: { app/src/other.py: null }
+      - { run: check --json, exit: 0, json: { items: [{ outcome: vacuous }] } }
+  - name: a rule file that Semgrep rejects is an error
+    needs: [semgrep]
+    files:
+      float.yml: |
+        rules:
+          - id: no-float
+            languages: [javascript]
+    steps:
+      - { run: check --json, exit: 3, json: { items: [{ outcome: error }] } }
