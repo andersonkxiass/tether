@@ -4,6 +4,22 @@ Changes that matter to people who use tether. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). In 0.x, the config, rule format and CLI may
 change between minor versions.
 
+## Unreleased
+
+### Fixed
+
+- A `semgrep` verifier passed when it should not have:
+  - A `nosemgrep` comment in the code hid a violation. It is now reported. **If you rely on such comments,
+    `check` will exit 1**: change the Semgrep rule or its `paths` instead, where `guard` sees it.
+  - A file that Semgrep could not fully parse counted as checked. The outcome is now `error`, and `check`
+    exits 3, unless there is a violation too.
+  - A scan with no file to read is now `vacuous`, so a violating fixture that Semgrep skips is a gap.
+
+### Changed
+
+- The output of a `semgrep` violation is one line per finding (`file:line: rule: message`) and the line of
+  code. An `expect` that names other text from Semgrep's own output needs an update.
+
 ## 0.5.0 - 2026-12-31
 
 ### Added

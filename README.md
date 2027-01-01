@@ -400,8 +400,11 @@ Verifier kinds:
   - `vacuous_if`: a regex on the output of a passing run that means "nothing was checked" (for
     example a migration lint with no new migrations). The outcome is **vacuous**: not a failure,
     but not shown as enforcement either, and a mutant that only gets a vacuous run is a gap.
-- `semgrep`: `semgrep scan --config <config> --error` on the targets. Reported as unavailable if
-  Semgrep is not installed.
+- `semgrep`: `semgrep scan` with the rules in `config`, on the targets. Reported as unavailable if
+  Semgrep is not installed. A finding is a violation even under a `nosemgrep` comment, but files
+  that Semgrep skips (`.semgrepignore`, git-ignored, over 1 MB) are not checked. A file that Semgrep
+  cannot fully parse makes the outcome an error, unless there is a violation too, and a scan that had no
+  file to read is vacuous.
 - Preconditions (`command` and `semgrep`): `requires` lists executables that must be on PATH;
   `available_if` is a shell command that must exit 0 first (a database probe, a tool installed
   in the repo). A failed precondition reports **unavailable**, never a violation.

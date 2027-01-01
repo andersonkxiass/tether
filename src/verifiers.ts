@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Config } from "./config.ts";
 import type { RatchetVerifier, Verifier } from "./schema.ts";
+import { judgeSemgrep } from "./semgrep.ts";
 
 /**
  * pass: the verifier ran and found nothing.
@@ -10,7 +11,7 @@ import type { RatchetVerifier, Verifier } from "./schema.ts";
  * error: the verifier itself failed (crash, bad input, timeout).
  * unavailable: something the verifier needs is not there: a tool, a precondition or the repo itself.
  * manual: the rule is checked by people, not run.
- * vacuous: the verifier passed but said it had nothing to check (`vacuous_if`).
+ * vacuous: the verifier passed but had nothing to check (`vacuous_if`, or a Semgrep scan of no files).
  */
 export type Outcome = "pass" | "violation" | "error" | "unavailable" | "manual" | "vacuous";
 
@@ -77,11 +78,13 @@ export async function runVerifier(verifier: Verifier, targets: string[], config:
       return { outcome: "pass", detail, ...(tighter.length > 0 ? { hint: tighterHint(tighter) } : {}) };
     }
     case "semgrep": {
-      const args = ["scan", "--config", resolve(config.root, verifier.config), "--error", "--quiet", "--metrics=off", ...targets];
+      const args = ["scan", "--config", resolve(config.root, verifier.config), "--error", "--json", "--disable-nosem", "--quiet", "--metrics=off", ...targets];
       const result = await exec("semgrep", args, cwd, config.timeoutMs, env);
       if (result.missing) return { outcome: "unavailable", detail: "semgrep is not installed (https://semgrep.dev/docs/getting-started/)" };
-      onOutput?.(result.everything);
-      return fromExit(result);
+      if (result.timedOut) return fromExit(result);
+      const judged = judgeSemgrep(result.code, result.stdout, result.everything, cwd, checkedRoot);
+      onOutput?.(judged.detail);
+      return { ...judged, detail: trim(judged.detail) };
     }
   }
 }
