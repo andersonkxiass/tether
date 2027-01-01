@@ -24,7 +24,7 @@ import { renderReport, report } from "./report.ts";
 import { contextTrailer, describe, provenance, type Provenance } from "./provenance.ts";
 import { loadRegistry, type Issue } from "./registry.ts";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 
 /**
  * Version of the --json output shape. Bumped on any breaking change to it (a removed or renamed
