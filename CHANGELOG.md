@@ -6,6 +6,11 @@ change between minor versions.
 
 ## Unreleased
 
+### Added
+
+- `check` lists the files that Semgrep skipped because of `.semgrepignore` or their size, which a passing
+  rule did not look at. The outcome does not change. In `--json` the item has `skipped`, and a `hint`.
+
 ### Fixed
 
 - A `semgrep` verifier passed when it should not have:

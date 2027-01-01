@@ -71,3 +71,34 @@ cases:
             languages: [javascript]
     steps:
       - { run: check --json, exit: 3, json: { items: [{ outcome: error }] } }
+  - name: a pass lists the files that Semgrep skipped, and why
+    needs: [semgrep]
+    files:
+      app/.semgrepignore: |
+        src/hidden.js
+      app/src/hidden.js: |
+        export const a = (x) => parseFloat(x);
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - run: check --json
+        exit: 0
+        json: { items: [{ outcome: pass, skipped: [{ path: src/hidden.js, reason: semgrepignore_patterns_match }] }] }
+      - { run: check, exit: 0, stdout: { contains: ["ok   R-1", "1 file not checked", "src/hidden.js"] } }
+  - name: a violation still lists the files that Semgrep skipped
+    needs: [semgrep]
+    files:
+      app/.semgrepignore: |
+        src/hidden.js
+      app/src/hidden.js: |
+        export const a = (x) => parseFloat(x);
+      app/src/bad.js: |
+        export const b = (x) => parseFloat(x);
+    steps:
+      - { git: init -q, in: app }
+      - { commit: init, in: app }
+      - { run: check, exit: 1, stdout: { contains: ["src/bad.js:1", "1 file not checked", "src/hidden.js"] } }
+  - name: when Semgrep skips no file, nothing is said about it
+    needs: [semgrep]
+    steps:
+      - { run: check --json, exit: 0, json: { items: [{ outcome: pass, skipped: { $absent: true }, hint: { $absent: true } }] } }

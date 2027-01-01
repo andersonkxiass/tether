@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { changedFiles, touches } from "./changed.ts";
 import type { Config } from "./config.ts";
 import type { Rule } from "./registry.ts";
-import { runVerifier, type Outcome } from "./verifiers.ts";
+import { runVerifier, type Outcome, type SkippedFile } from "./verifiers.ts";
 
 export interface CheckItem {
   rule: string;
@@ -14,8 +14,10 @@ export interface CheckItem {
   /** skipped: `changedSince` was given and nothing the rule watches changed. A repo that is not there is unavailable. */
   outcome: Outcome | "skipped";
   detail: string;
-  /** Worth knowing about a pass: see RunResult. */
+  /** See RunResult. */
   hint?: string;
+  /** Files that the verifier's tool did not read: see RunResult. */
+  skipped?: SkippedFile[];
 }
 
 export interface CheckOptions {
