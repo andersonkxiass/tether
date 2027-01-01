@@ -529,7 +529,7 @@ function renderCheck(items: CheckItem[], team: Team | undefined): string {
   const lines = items.map((i) => {
     const owner = i.outcome === "violation" ? `\n${indent(`owner: ${showOwner(i.owner, team)}`)}` : "";
     const head = `${MARK[i.outcome]} ${i.rule} [${i.repo}] ${i.title}${owner}`;
-    const detail = i.outcome === "pass" ? i.hint : i.detail;
+    const detail = [i.outcome === "pass" ? "" : i.detail, i.hint].filter(Boolean).join("\n");
     return detail ? `${head}\n${indent(detail)}` : head;
   });
   lines.push(summary(items.map((i) => i.outcome)));

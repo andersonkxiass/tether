@@ -15,12 +15,20 @@ import { judgeSemgrep } from "./semgrep.ts";
  */
 export type Outcome = "pass" | "violation" | "error" | "unavailable" | "manual" | "vacuous";
 
+export interface SkippedFile {
+  path: string;
+  /** As the tool names it. */
+  reason: string;
+}
+
 export interface RunResult {
   outcome: Outcome;
   /** Trimmed tool output, for the report. */
   detail: string;
-  /** Worth knowing about a pass: a ratchet with numbers below its baseline. */
+  /** Worth knowing whatever the outcome: a ratchet with numbers below its baseline, or files that were not checked. */
   hint?: string;
+  /** Files among the targets that the tool chose not to read. Only `semgrep` says so. */
+  skipped?: SkippedFile[];
 }
 
 const MAX_DETAIL = 2000;
@@ -78,7 +86,7 @@ export async function runVerifier(verifier: Verifier, targets: string[], config:
       return { outcome: "pass", detail, ...(tighter.length > 0 ? { hint: tighterHint(tighter) } : {}) };
     }
     case "semgrep": {
-      const args = ["scan", "--config", resolve(config.root, verifier.config), "--error", "--json", "--disable-nosem", "--quiet", "--metrics=off", ...targets];
+      const args = ["scan", "--config", resolve(config.root, verifier.config), "--error", "--json", "--disable-nosem", "--verbose", "--metrics=off", ...targets];
       const result = await exec("semgrep", args, cwd, config.timeoutMs, env);
       if (result.missing) return { outcome: "unavailable", detail: "semgrep is not installed (https://semgrep.dev/docs/getting-started/)" };
       if (result.timedOut) return fromExit(result);
