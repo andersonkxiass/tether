@@ -23,13 +23,23 @@ verifier missed were caught by another test or model in the same repo.
 
 - **Sample the trailers.** List a random sample of `Docs-Unchanged` commits for a person to check.
   Many false reasons mean the trailer is being pasted by habit, or the map is too wide.
+- **Find stale references in documents.** A document, `AGENTS.md` or `CLAUDE.md` can name a file, a
+  package script or a dependency that the repo no longer has. Report a name only when git history shows
+  that it once existed, so an example or a planned file is not a false alarm.
 - **Assumptions, step 3.** Tickets in docket for a broken or overdue assumption, then a table in `report`.
   See the [design](docs/design/assumptions.md).
 
 ## Later
 
+- **Mutants written as rewrites.** Declare a pattern and its replacement, in the style of
+  [ast-grep](https://github.com/ast-grep/ast-grep), instead of a patch file. `gaps` makes one mutant
+  per match, so one line covers many places and does not go stale when the code around it moves. A
+  rewrite that matches nothing is an error, never a pass.
 - **Generated mutants** (Stryker, PIT, mutmut) next to hand-written ones.
-- **More verifier kinds**: ast-grep, Conftest, ArchUnit, test runners with a rule filter.
+- **An ast-grep verifier kind.** Judged from its report and not its exit code, as with Semgrep:
+  ast-grep also exits 0 on a missing path, a file it cannot parse, or a match of a rule with no
+  `severity`. None of these may pass in silence.
+- **More verifier kinds**: Conftest, ArchUnit, test runners with a rule filter.
 - **Drift proposals**, outside the core: when a verifier fails, an agent drafts the matching rule
   or code change for a person to review.
 - **Draft rules from existing checks.** `init` reads package scripts and CI steps and writes `draft`
